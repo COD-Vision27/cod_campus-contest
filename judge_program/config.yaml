@@ -1,0 +1,50 @@
+%YAML:1.0
+---
+# The judge publishes exactly 30 frames per second. A board state therefore
+# remains active for 60 to 90 published frames.
+competition:
+  frame_rate: 30
+  state_duration_seconds:
+    minimum: 2.0
+    maximum: 3.0
+
+board:
+  controller: "uart"
+
+# Protocol values are transcribed from ../SERIAL_PROTOCOL.md.
+# protocol_ready is enabled after the serial path was verified. This protocol has no ACK.
+uart:
+  protocol_ready: 1
+  # Linux default for the documented STM32 USB virtual COM port; adjust if needed.
+  device: "/dev/ttyACM0"
+  baud_rate: 115200
+  data_bits: 8
+  parity: "none"
+  stop_bits: 1.0
+  flow_control: "none"
+  write_timeout_ms: 1000
+  retry_count: 0
+
+  protocol:
+    byte_order: "little-endian (unused; breathing disabled)"
+    # 12-byte frame: FF, enable, digit ASCII, panel, color, fixed mode,
+    # brightness 0x40, zeroed breathing fields, 0D.
+    board_command_hex_template: "FF 01 {digit} {position} {color} 00 40 00 00 00 00 0D"
+    color_red_hex: "00"
+    color_blue_hex: "01"
+    # ASCII '0'..'9'; indices are the displayed digit values.
+    digit_values_hex: ["30", "31", "32", "33", "34", "35", "36", "37", "38", "39"]
+    # BoardState order 0=TL, 1=TR, 2=BL, 3=BR; protocol panel codes 1=TL, 2=BL, 3=TR, 4=BR.
+    position_values_hex: ["01", "03", "02", "04"]
+    checksum: "none (fixed 0D frame terminator)"
+
+  ack:
+    required: 0
+    success_hex: ""
+    timeout_ms: 0
+
+  door:
+    # The LED board protocol does not define a door command.
+    open_command_hex: ""
+
+  notes: "Based on SERIAL_PROTOCOL.md; fixed brightness mode only, no breathing and no ACK. /dev/ttyACM0 with 8N1 was verified for command transmission. Door control is not defined by this protocol."

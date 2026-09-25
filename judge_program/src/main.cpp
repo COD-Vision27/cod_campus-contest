@@ -1,0 +1,429 @@
+#include "judge/board_controller.hpp"
+#include "judge/config.hpp"
+#include "judge/file_protocol.hpp"
+#include "judge/frame_protocol.hpp"
+#include "judge/frame_publisher.hpp"
+#include "judge/scoring.hpp"
+
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <deque>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <limits>
+#include <memory>
+#include <optional>
+#include <random>
+#include <stdexcept>
+#include <string>
+#include <thread>
+
+#include <opencv2/imgproc.hpp>
+#include <opencv2/videoio.hpp>
+
+#ifdef ENABLE_HIKROBOT
+#include "hikrobot_camera.hpp"
+#endif
+
+namespace {
+using Clock = std::chrono::steady_clock;
+
+struct Options {
+  std::string config_path = "config.yaml";
+  std::string source = "synthetic";
+  std::string video_path;
+  std::string board_controller = "console";
+  std::string runtime_dir = "runtime";
+  std::string shm_name = judge::kDefaultSharedMemoryName;
+  std::string vid_pid;
+  double exposure_ms = 3.0;
+  double gain = 10.0;
+  std::uint64_t max_frames = 0;
+  int fps = 30;
+  int prediction_timeout_ms = 500;
+  std::uint32_t state_min_frames = 60;
+  std::uint32_t state_max_frames = 90;
+  std::optional<std::uint32_t> seed;
+  bool board_controller_overridden = false;
+  bool fps_overridden = false;
+  bool state_min_frames_overridden = false;
+  bool state_max_frames_overridden = false;
+  bool realtime = true;
+};
+
+std::string next_value(int& index, int argc, char** argv) {
+  if (++index >= argc) throw std::invalid_argument("missing value after " + std::string(argv[index - 1]));
+  return argv[index];
+}
+
+Options parse_options(int argc, char** argv) {
+  Options options;
+  for (int i = 1; i < argc; ++i) {
+    const std::string arg = argv[i];
+    if (arg == "--config") options.config_path = next_value(i, argc, argv);
+    else if (arg == "--source") options.source = next_value(i, argc, argv);
+    else if (arg == "--video") options.video_path = next_value(i, argc, argv);
+    else if (arg == "--board-controller") {
+      options.board_controller = next_value(i, argc, argv);
+      options.board_controller_overridden = true;
+    }
+    else if (arg == "--runtime-dir") options.runtime_dir = next_value(i, argc, argv);
+    else if (arg == "--shm-name") options.shm_name = next_value(i, argc, argv);
+    else if (arg == "--vid-pid") options.vid_pid = next_value(i, argc, argv);
+    else if (arg == "--exposure-ms") options.exposure_ms = std::stod(next_value(i, argc, argv));
+    else if (arg == "--gain") options.gain = std::stod(next_value(i, argc, argv));
+    else if (arg == "--fps") {
+      options.fps = std::stoi(next_value(i, argc, argv));
+      options.fps_overridden = true;
+    }
+    else if (arg == "--max-frames") options.max_frames = std::stoull(next_value(i, argc, argv));
+    else if (arg == "--prediction-timeout-ms") options.prediction_timeout_ms = std::stoi(next_value(i, argc, argv));
+    else if (arg == "--state-min-frames") {
+      options.state_min_frames = std::stoul(next_value(i, argc, argv));
+      options.state_min_frames_overridden = true;
+    }
+    else if (arg == "--state-max-frames") {
+      options.state_max_frames = std::stoul(next_value(i, argc, argv));
+      options.state_max_frames_overridden = true;
+    }
+    else if (arg == "--seed") options.seed = std::stoul(next_value(i, argc, argv));
+    else if (arg == "--no-realtime") options.realtime = false;
+    else if (arg == "--help") {
+      std::cout
+          << "Usage: vision_judge [options]\n"
+          << "  --config FILE                YAML configuration (default config.yaml)\n"
+          << "  --source synthetic|video|hikrobot\n"
+          << "  --video FILE                 video source path\n"
+          << "  --board-controller uart|console override configured board adapter\n"
+          << "  --state-min-frames N         override configured minimum duration\n"
+          << "  --state-max-frames N         override configured maximum duration\n"
+          << "  --seed N                     reproducible board sequence seed\n"
+          << "  --runtime-dir DIR            contestant protocol files\n"
+          << "  --shm-name NAME              POSIX shared memory name\n"
+          << "  --fps 30                     fixed competition frame rate\n"
+          << "  --max-frames N               0 means until source ends\n"
+          << "  --prediction-timeout-ms N    answer deadline per frame\n"
+          << "  --vid-pid HEX:HEX            optional HikRobot selector\n"
+          << "  --exposure-ms N --gain N     HikRobot settings\n"
+          << "  --no-realtime                do not pace synthetic/video input\n";
+      std::exit(0);
+    } else {
+      throw std::invalid_argument("unknown option: " + arg);
+    }
+  }
+  return options;
+}
+
+std::uint32_t seconds_to_frames(double seconds, int fps) {
+  const double frames = seconds * fps;
+  if (!std::isfinite(frames) || frames < 1.0 ||
+      frames > static_cast<double>(std::numeric_limits<std::uint32_t>::max())) {
+    throw std::invalid_argument("board state duration cannot be represented in frames");
+  }
+  return static_cast<std::uint32_t>(std::lround(frames));
+}
+
+void apply_config(Options& options, const judge::JudgeConfig& config) {
+  if (!options.board_controller_overridden) {
+    options.board_controller = config.board_controller;
+  }
+  if (!options.fps_overridden) options.fps = config.frame_rate;
+  if (!options.state_min_frames_overridden) {
+    options.state_min_frames = seconds_to_frames(config.state_min_seconds, options.fps);
+  }
+  if (!options.state_max_frames_overridden) {
+    options.state_max_frames = seconds_to_frames(config.state_max_seconds, options.fps);
+  }
+
+  if (options.fps != 30) {
+    throw std::invalid_argument("--fps must be 30 because the scoring rules are frame-based");
+  }
+  if (options.prediction_timeout_ms < 0) {
+    throw std::invalid_argument("prediction timeout must be non-negative");
+  }
+  if (options.source == "video" && options.video_path.empty()) {
+    throw std::invalid_argument("--video is required for video source");
+  }
+  if (options.state_min_frames == 0 ||
+      options.state_min_frames > options.state_max_frames) {
+    throw std::invalid_argument("invalid board state frame range");
+  }
+  if (options.board_controller == "uart" && !config.uart.protocol_ready) {
+    throw std::invalid_argument(
+        "board.controller is uart but uart.protocol_ready is false in " +
+        options.config_path);
+  }
+  if (options.board_controller != "console") {
+    if (options.board_controller != "uart") {
+      throw std::invalid_argument("unsupported board controller: " + options.board_controller);
+    }
+  }
+}
+
+class ImageSource {
+ public:
+  virtual ~ImageSource() = default;
+  virtual bool read(const judge::BoardState& state, cv::Mat& image,
+                    Clock::time_point& timestamp) = 0;
+};
+
+class SyntheticSource final : public ImageSource {
+ public:
+  bool read(const judge::BoardState& state, cv::Mat& image,
+            Clock::time_point& timestamp) override {
+    image = cv::Mat(480, 640, CV_8UC3, cv::Scalar(28, 28, 28));
+    const cv::Rect board(120, 40, 400, 400);
+    const cv::Scalar board_color =
+        state.color == 0 ? cv::Scalar(25, 25, 190) : cv::Scalar(190, 55, 25);
+    cv::rectangle(image, board, board_color, cv::FILLED);
+    cv::line(image, {320, 40}, {320, 440}, {235, 235, 235}, 3);
+    cv::line(image, {120, 240}, {520, 240}, {235, 235, 235}, 3);
+
+    const int column = state.position % 2;
+    const int row = state.position / 2;
+    const std::string digit = std::to_string(state.digit);
+    int baseline = 0;
+    const auto size = cv::getTextSize(digit, cv::FONT_HERSHEY_SIMPLEX, 4.0, 10,
+                                      &baseline);
+    const int center_x = board.x + column * 200 + 100;
+    const int center_y = board.y + row * 200 + 100;
+    cv::putText(image, digit,
+                {center_x - size.width / 2, center_y + size.height / 2},
+                cv::FONT_HERSHEY_SIMPLEX, 4.0, {245, 245, 245}, 10,
+                cv::LINE_AA);
+    timestamp = Clock::now();
+    return true;
+  }
+};
+
+class VideoSource final : public ImageSource {
+ public:
+  explicit VideoSource(const std::string& path) : capture_(path) {
+    if (!capture_.isOpened()) throw std::runtime_error("cannot open video: " + path);
+  }
+  bool read(const judge::BoardState&, cv::Mat& image,
+            Clock::time_point& timestamp) override {
+    if (!capture_.read(image)) return false;
+    if (image.channels() == 1) cv::cvtColor(image, image, cv::COLOR_GRAY2BGR);
+    if (image.type() != CV_8UC3) throw std::runtime_error("video did not produce BGR8 frames");
+    timestamp = Clock::now();
+    return true;
+  }
+
+ private:
+  cv::VideoCapture capture_;
+};
+
+#ifdef ENABLE_HIKROBOT
+class HikRobotSource final : public ImageSource {
+ public:
+  HikRobotSource(double exposure_ms, double gain, const std::string& vid_pid)
+      : camera_(exposure_ms, gain, vid_pid) {}
+  bool read(const judge::BoardState&, cv::Mat& image,
+            Clock::time_point& timestamp) override {
+    camera_.read(image, timestamp);
+    if (image.empty()) return false;
+    if (image.channels() == 1) cv::cvtColor(image, image, cv::COLOR_GRAY2BGR);
+    return true;
+  }
+
+ private:
+  hikrobot_camera::HikRobotCamera camera_;
+};
+#endif
+
+std::unique_ptr<ImageSource> make_source(const Options& options) {
+  if (options.source == "synthetic") return std::make_unique<SyntheticSource>();
+  if (options.source == "video") return std::make_unique<VideoSource>(options.video_path);
+#ifdef ENABLE_HIKROBOT
+  if (options.source == "hikrobot") {
+    return std::make_unique<HikRobotSource>(options.exposure_ms, options.gain, options.vid_pid);
+  }
+#else
+  if (options.source == "hikrobot") {
+    throw std::runtime_error("this binary was built without -DENABLE_HIKROBOT=ON");
+  }
+#endif
+  throw std::invalid_argument("unsupported source: " + options.source);
+}
+
+struct PendingFrame {
+  std::uint64_t id;
+  judge::BoardState truth;
+  Clock::time_point deadline;
+};
+
+class Runtime {
+ public:
+  explicit Runtime(const Options& options)
+      : options_(options),
+        predictions_(options.runtime_dir + "/predictions.csv"),
+        commands_(options.runtime_dir + "/commands.txt"),
+        publisher_(options.shm_name, judge::kDefaultMaxFrameBytes) {
+    std::filesystem::create_directories(options_.runtime_dir);
+    // The judge must never consume answers or commands left by an earlier run.
+    std::ofstream(options_.runtime_dir + "/predictions.csv", std::ios::trunc).close();
+    std::ofstream(options_.runtime_dir + "/commands.txt", std::ios::trunc).close();
+    // Remove result files produced by older versions. Comparisons are now
+    // displayed live and are not persisted by the judge.
+    std::filesystem::remove(options_.runtime_dir + "/results.csv");
+    std::filesystem::remove(options_.runtime_dir + "/door_events.csv");
+  }
+
+  void publish(std::uint64_t id, Clock::time_point timestamp, const cv::Mat& image,
+               const judge::BoardState& truth) {
+    const auto timestamp_ns = static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(timestamp.time_since_epoch()).count());
+    publisher_.publish(id, timestamp_ns, image);
+    pending_.push_back({id, truth,
+                        Clock::now() + std::chrono::milliseconds(options_.prediction_timeout_ms)});
+    poll(false);
+  }
+
+  void poll(bool draining) {
+    if (!pending_.empty()) {
+      // Answers are only eligible while their frame has been published and is
+      // still awaiting judgment. This rejects advance guesses and late writes.
+      predictions_.poll(pending_.front().id, pending_.back().id);
+    }
+    while (!pending_.empty()) {
+      auto prediction = predictions_.take(pending_.front().id);
+      if (!prediction && !draining && Clock::now() < pending_.front().deadline) break;
+      if (!prediction && draining && Clock::now() < pending_.front().deadline) break;
+      evaluate(pending_.front(), prediction);
+      pending_.pop_front();
+    }
+    handle_door_requests();
+  }
+
+  void drain() {
+    while (!pending_.empty()) {
+      poll(true);
+      if (!pending_.empty()) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    handle_door_requests();
+  }
+
+  const judge::Scorer& scorer() const { return scorer_; }
+  std::uint64_t malformed_lines() const { return predictions_.malformed_lines(); }
+  std::uint64_t out_of_range_lines() const { return predictions_.out_of_range_lines(); }
+
+ private:
+  void evaluate(const PendingFrame& frame,
+                const std::optional<judge::BoardState>& prediction) {
+    const bool correct = prediction && prediction->color == frame.truth.color &&
+                         prediction->digit == frame.truth.digit;
+    const auto update = scorer_.record(correct);
+    std::cout << "[frame " << frame.id << "] truth=" << frame.truth.color << '/'
+              << frame.truth.digit << " answer=";
+    if (prediction) {
+      std::cout << prediction->color << '/' << prediction->digit;
+    } else {
+      std::cout << "MISSING";
+    }
+    std::cout << " result=" << (correct ? "CORRECT" : "WRONG")
+              << " points=" << update.points
+              << " consecutive_correct=" << update.consecutive_correct
+              << " door_credits=" << update.door_credits;
+    if (update.point_awarded) {
+      std::cout << " point=+1 scoring_window=" << update.window_start_frame << '-'
+                << update.window_end_frame << " window_correct="
+                << update.window_correct << "/60";
+    }
+    if (update.door_credit_awarded) std::cout << " door_credit=+1";
+    std::cout << '\n' << std::flush;
+  }
+
+  void handle_door_requests() {
+    for (std::uint32_t i = commands_.poll_open_requests(); i > 0; --i) {
+      const bool granted = scorer_.use_door_credit();
+      std::cout << "[door " << door_request_index_++ << "] result="
+                << (granted ? "GRANTED" : "DENIED")
+                << " remaining_credits=" << scorer_.door_credits() << '\n'
+                << std::flush;
+      // TODO(serial): send the physical door-open command here after its protocol is known.
+    }
+  }
+
+  const Options& options_;
+  judge::PredictionReader predictions_;
+  judge::CommandReader commands_;
+  judge::FramePublisher publisher_;
+  judge::Scorer scorer_;
+  std::deque<PendingFrame> pending_;
+  std::uint64_t door_request_index_ = 0;
+};
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  try {
+    Options options = parse_options(argc, argv);
+    const judge::JudgeConfig config = judge::load_config(options.config_path);
+    apply_config(options, config);
+    const std::uint32_t seed = options.seed.value_or(std::random_device{}());
+    auto source = make_source(options);
+    std::unique_ptr<judge::BoardController> board_controller;
+    if (options.board_controller == "uart") {
+      board_controller = std::make_unique<judge::UartBoardController>(config.uart);
+    } else {
+      board_controller = std::make_unique<judge::ConsoleBoardController>();
+    }
+    judge::BoardSequence board_sequence(options.state_min_frames,
+                                        options.state_max_frames, seed);
+    Runtime runtime(options);
+    std::cout << "config=" << options.config_path
+              << " state_duration_seconds=" << config.state_min_seconds << ".."
+              << config.state_max_seconds << " effective_frames="
+              << options.state_min_frames << ".." << options.state_max_frames
+              << " uart_protocol_ready="
+              << (config.uart.protocol_ready ? "yes" : "no") << '\n'
+              << "board_sequence_seed=" << seed
+              << " color_map=0:red,1:blue"
+              << " position_map=0:top-left,1:top-right,2:bottom-left,3:bottom-right\n"
+              << (options.board_controller == "console"
+                      ? "warning: board controller is console-only; no physical UART command is sent\n"
+                      : "board controller: UART physical commands enabled\n")
+              << std::flush;
+    const auto interval = std::chrono::nanoseconds(1'000'000'000LL / options.fps);
+    auto next_frame_time = Clock::now();
+    std::uint64_t frame_id = 0;
+
+    while (options.max_frames == 0 || frame_id < options.max_frames) {
+      const bool state_changed = board_sequence.update(frame_id);
+      Clock::time_point command_completed_at{};
+      if (state_changed) {
+        if (!board_controller->apply(board_sequence.current(), frame_id)) {
+          throw std::runtime_error("board command failed before frame " +
+                                   std::to_string(frame_id));
+        }
+        command_completed_at = Clock::now();
+      }
+      cv::Mat image;
+      Clock::time_point timestamp;
+      do {
+        if (!source->read(board_sequence.current(), image, timestamp)) {
+          image.release();
+          break;
+        }
+      } while (state_changed && timestamp < command_completed_at);
+      if (image.empty()) break;
+      runtime.publish(frame_id++, timestamp, image, board_sequence.current());
+      if (options.realtime) {
+        next_frame_time += interval;
+        std::this_thread::sleep_until(next_frame_time);
+      }
+    }
+    runtime.drain();
+    std::cout << "finished frames=" << frame_id << " points=" << runtime.scorer().points()
+              << " door_credits=" << runtime.scorer().door_credits()
+              << " malformed_predictions=" << runtime.malformed_lines()
+              << " early_or_late_predictions=" << runtime.out_of_range_lines() << '\n';
+    return 0;
+  } catch (const std::exception& error) {
+    std::cerr << "fatal: " << error.what() << '\n';
+    return 1;
+  }
+}
