@@ -25,9 +25,11 @@ peixun/
 |   |-- config.yaml                   比赛时间与 UART 协议配置
 |   |-- include/judge/                共享帧、灯板、评分和文件协议
 |   |-- src/                          裁判实现
-|   |-- examples/                     选手程序最小示例
+|   |-- contestant_program/           独立选手工程，可使用自己的 CMakeLists.txt
+|   |-- examples/                     旧示例副本，不参与裁判构建
 |   |-- tests/                        单元测试
 |   |-- scripts/run_match.sh          裁判和选手程序联合启动器
+|   |-- scripts/build_contestant.sh  选手工程独立构建脚本
 |   `-- docs/                         选手接入文档
 |-- hikrobot_camera_extracted/        当前海康 MVS/OpenCV 相机封装
 `-- 2024-algorithm-group-training/    2024 年旧项目，仅供参考
@@ -44,7 +46,11 @@ cd judge_program
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DENABLE_HIKROBOT=OFF
 cmake --build build -j"$(nproc)"
 ctest --test-dir build --output-on-failure
-./build/vision_judge --source synthetic --max-frames 10 --seed 123
+./build/vision_judge --board-controller console --source synthetic --max-frames 10 --seed 123
 ```
 
-默认会读取 `judge_program/config.yaml`，其中 2.0 至 3.0 秒在 30 FPS 下自动换算为 60 至 90 帧。不启动选手程序时，终端应输出灯板命令、颜色和数字真值以及 `answer=MISSING result=WRONG`。当前 `console` 灯板控制器只打印命令，不会操作实物；待 UART 协议提供后，需实现并切换物理控制器才能正式比赛。
+默认会读取 `judge_program/config.yaml`，其中 2.0 至 3.0 秒在 30 FPS 下自动换算为 60 至 90 帧。UART 命令写入成功后默认等待 `board.response_delay_ms=200` 毫秒，确认灯板稳定后才发布新状态帧；可按硬件响应速度调整。不启动选手程序时，终端应输出灯板命令、颜色和数字真值以及 `answer=MISSING result=WRONG`。无硬件联调时可使用 `--board-controller console`。
+
+如果将 `judge_program/config.yaml` 中的 `uart.protocol_ready` 设为 `0`，且不传入命令行覆盖，裁判会自动使用无串口的 `console + synthetic` 软件联调模式。
+
+选手程序不再绑定裁判主 CMake。进入 `judge_program/contestant_program/` 后，可使用模板的 CMake，也可替换成选手自己的工程和依赖；构建完成后把实际可执行文件路径传给 `scripts/run_match.sh`。

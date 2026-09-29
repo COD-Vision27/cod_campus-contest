@@ -1,0 +1,46 @@
+# 选手程序模板
+
+这个目录是选手识别程序的独立工程。选手可以直接修改 `src/main.cpp`，也可以把自己的多个源文件、OpenCV 模块、海康相机封装和其他依赖放进这里，并按自己的需要重写 `CMakeLists.txt`。
+
+## 构建
+
+在 `judge_program/` 目录执行：
+
+```bash
+./scripts/build_contestant.sh ./contestant_program
+```
+
+默认生成 `contestant_program/build/contestant_example`。也可以直接使用选手自己的 CMake：
+
+```bash
+cmake -S ./contestant_program -B ./contestant_program/build -DCMAKE_BUILD_TYPE=Release
+cmake --build ./contestant_program/build -j"$(nproc)"
+```
+
+若选手工程不再生成名为 `contestant_example` 的目标，构建完成后把实际可执行文件路径传给 `scripts/run_match.sh` 即可。
+
+## 接口约定
+
+裁判先创建 POSIX 共享内存 `/school_vision_frame`，选手程序读取其中的稳定 BGR8 图像。裁判启动脚本会把答案文件路径作为选手程序的第一个参数传入。每处理一帧，追加并 flush 一行：
+
+```text
+frame_id,color,digit
+```
+
+颜色只能是整数 `0`（红色）或 `1`（蓝色），数字为 `0..9`。灯板位置由裁判控制，选手不需要输出位置。
+
+共享内存协议定义在 `../include/judge/frame_protocol.hpp`。如果选手把工程复制到其他位置，应将该头文件复制到自己的工程，或在自己的 `CMakeLists.txt` 中设置：
+
+```bash
+cmake -S . -B build \
+  -DJUDGE_PROGRAM_DIR=/absolute/path/to/judge_program
+```
+
+## 联调
+
+```bash
+./scripts/run_match.sh ./contestant_program/build/contestant_example \
+  --board-controller console --source synthetic --max-frames 300 --seed 123
+```
+
+使用真实灯板时去掉 `--board-controller console`，并确认 `config.yaml` 中的串口和 `board.response_delay_ms` 已按硬件调整。

@@ -80,9 +80,14 @@ judge_program/
 |   |-- file_protocol.cpp
 |   |-- frame_publisher.cpp
 |   `-- scoring.cpp
-|-- examples/contestant_example.cpp  选手 C++ 最小框架
+|-- contestant_program/              独立选手工程模板
+|   |-- CMakeLists.txt               可替换为选手自己的构建配置
+|   |-- src/main.cpp                 共享内存读取和答案输出示例
+|   `-- README.md                    选手接口与构建说明
+|-- examples/contestant_example.cpp  旧兼容副本，不参与裁判构建
 |-- docs/CONTESTANT_INTEGRATION_ZH.md 选手接入协议
 |-- scripts/run_match.sh             裁判和选手程序联合启动
+|-- scripts/build_contestant.sh     调用选手工程自己的 CMakeLists.txt
 |-- tests/                           配置、灯板、文件协议和评分测试
 `-- runtime/                         运行时自动创建，不进 Git
     |-- predictions.csv              选手实时答案通道
@@ -98,6 +103,10 @@ judge_program/
 ```
 
 当前默认配置把状态保持时间设为 2.0 至 3.0 秒。裁判启动时按 30 FPS 换算成 60 至 90 帧并打印换算结果。修改 YAML 后要重启裁判才会生效。
+
+`board.response_delay_ms` 是灯板物理响应等待时间，默认 200ms。每次 UART 命令成功写入后，裁判先等待该时间，再接受相机帧作为新状态的第一帧；等待期间的旧帧不会发布或评分。若实物灯板切换较慢，可在 `config.yaml` 中增大该值，范围为 0 至 10000ms。命令行 `--board-response-delay-ms N` 可用于单次覆盖。`console` 控制器没有物理灯板，不会执行这段等待。
+
+将 `uart.protocol_ready` 改为 `0` 后，如果没有显式传入 `--board-controller` 或 `--source`，裁判会自动切换为 `console` 灯板控制器和 `synthetic` 合成图像源，不访问串口。启动日志会打印 `UART disabled`。命令行显式参数优先，便于调试特殊图像源。
 
 UART 配置已按工作区根目录的 `SERIAL_PROTOCOL.md` 填入 12 字节灯板帧、颜色/数字/位置编码和成功应答。当前使用突变固定亮度模式（亮度 `0x40`），呼吸模式关闭；显示位置映射为协议编码 `1=左上, 2=左下, 3=右上, 4=右下`。`device` 默认是 Linux 常见的 `/dev/ttyACM0`，若系统枚举路径不同需要修改。
 
@@ -182,6 +191,14 @@ chmod +x /absolute/path/to/contestant_program
   --source synthetic --max-frames 300 --seed 123
 ```
 
+使用仓库内模板时，先按选手工程自己的 `CMakeLists.txt` 构建：
+
+```bash
+./scripts/build_contestant.sh ./contestant_program
+./scripts/run_match.sh ./contestant_program/build/contestant_example \
+  --board-controller console --source synthetic --max-frames 300 --seed 123
+```
+
 `run_match.sh` 先启动裁判，等共享内存出现后再启动选手程序。它把答案路径作为选手程序的第一个命令行参数。如果选手程序还需其他参数，可使用一个包装脚本转发。
 
 未设置 `JUDGE_BIN` 时，脚本优先使用 `build/vision_judge`；如果该文件不存在或不可执行，则自动回退到 `build-hik/vision_judge`。也可以通过 `JUDGE_BIN=/path/to/vision_judge` 明确指定裁判版本。
@@ -199,7 +216,7 @@ JUDGE_BIN=./build-hik/vision_judge \
 ### 合成源
 
 ```bash
-./scripts/run_match.sh ./build/contestant_example \
+./scripts/run_match.sh ./contestant_program/build/contestant_example \
   --source synthetic --max-frames 300 --seed 123
 ```
 
@@ -212,7 +229,7 @@ JUDGE_BIN=./build-hik/vision_judge \
   --vid-pid 2bdf:0001 --exposure-ms 3.0 --gain 10.0
 ```
 
-海康模式不需要、也不接受 `--truth-file`。默认 UART 控制器会在每次状态切换时发送命令并立即继续；无硬件联调时可用 `--board-controller console`。
+海康模式不需要、也不接受 `--truth-file`。默认 UART 控制器会在每次状态切换时发送命令，等待 `board.response_delay_ms` 后再发布新状态；无硬件联调时可用 `--board-controller console`。
 
 ### 视频文件
 
@@ -232,6 +249,7 @@ JUDGE_BIN=./build-hik/vision_judge \
 | `--board-controller` | 配置值（当前为 `uart`） | 覆盖为 `uart` 或 `console` |
 | `--state-min-frames` | YAML 换算 | 覆盖配置的最少帧数，仅建议测试时使用 |
 | `--state-max-frames` | YAML 换算 | 覆盖配置的最多帧数，仅建议测试时使用 |
+| `--board-response-delay-ms` | YAML 配置（200） | UART 命令后的灯板稳定等待时间 |
 | `--seed N` | 随机 | 固定随机序列；启动时总会打印实际 seed |
 | `--runtime-dir DIR` | `runtime` | 答案和命令通道目录 |
 | `--shm-name NAME` | `/school_vision_frame` | POSIX 共享内存名 |

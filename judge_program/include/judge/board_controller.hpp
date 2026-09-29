@@ -17,7 +17,7 @@ class BoardController {
   virtual bool apply(const BoardState& state, std::uint64_t effective_frame_id) = 0;
 };
 
-// Temporary implementation used until the physical UART protocol is provided.
+// Console implementation for software-only runs without a physical board.
 class ConsoleBoardController final : public BoardController {
  public:
   bool apply(const BoardState& state, std::uint64_t effective_frame_id) override;

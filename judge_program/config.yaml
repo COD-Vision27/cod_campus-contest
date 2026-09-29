@@ -10,9 +10,13 @@ competition:
 
 board:
   controller: "uart"
+  # Wait after each successful command before accepting a frame as the new state.
+  # Increase this value if the physical panel visibly changes slowly.
+  response_delay_ms: 200
 
 # Protocol values are transcribed from ../SERIAL_PROTOCOL.md.
-# protocol_ready is enabled after the serial path was verified. This protocol has no ACK.
+# Set protocol_ready to 0 on a development machine without the board. When no
+# command-line override is provided, the judge then uses console + synthetic mode.
 uart:
   protocol_ready: 1
   # Linux default for the documented STM32 USB virtual COM port; adjust if needed.

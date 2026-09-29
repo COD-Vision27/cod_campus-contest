@@ -54,6 +54,10 @@ JudgeConfig load_config(const std::string& path) {
 
   const cv::FileNode board = required(input.root(), "board");
   config.board_controller = static_cast<std::string>(required(board, "controller"));
+  const cv::FileNode response_delay = board["response_delay_ms"];
+  if (!response_delay.empty()) {
+    config.board_response_delay_ms = read_u32(board, "response_delay_ms");
+  }
 
   const cv::FileNode uart = required(input.root(), "uart");
   config.uart.protocol_ready = static_cast<int>(required(uart, "protocol_ready")) != 0;
@@ -105,6 +109,9 @@ JudgeConfig load_config(const std::string& path) {
   }
   if (config.board_controller != "console" && config.board_controller != "uart") {
     throw std::runtime_error("board.controller must be console or uart");
+  }
+  if (config.board_response_delay_ms > 10000) {
+    throw std::runtime_error("board.response_delay_ms must be between 0 and 10000");
   }
   if (config.uart.digit_values_hex.size() != 10) {
     throw std::runtime_error("uart.protocol.digit_values_hex must contain 10 values");

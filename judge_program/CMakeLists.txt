@@ -28,11 +28,6 @@ if(ENABLE_HIKROBOT)
   target_compile_definitions(vision_judge PRIVATE ENABLE_HIKROBOT=1)
 endif()
 
-add_executable(contestant_example examples/contestant_example.cpp)
-target_include_directories(contestant_example PRIVATE include)
-target_link_libraries(contestant_example PRIVATE ${OpenCV_LIBS} pthread rt)
-target_compile_options(contestant_example PRIVATE -Wall -Wextra -Wpedantic)
-
 enable_testing()
 add_executable(scoring_test tests/scoring_test.cpp src/scoring.cpp)
 target_include_directories(scoring_test PRIVATE include)

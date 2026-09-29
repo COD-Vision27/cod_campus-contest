@@ -6,6 +6,7 @@
 #include "judge/scoring.hpp"
 
 #include <chrono>
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <deque>
@@ -45,11 +46,14 @@ struct Options {
   int prediction_timeout_ms = 500;
   std::uint32_t state_min_frames = 60;
   std::uint32_t state_max_frames = 90;
+  std::uint32_t board_response_delay_ms = 200;
   std::optional<std::uint32_t> seed;
   bool board_controller_overridden = false;
+  bool source_overridden = false;
   bool fps_overridden = false;
   bool state_min_frames_overridden = false;
   bool state_max_frames_overridden = false;
+  bool board_response_delay_overridden = false;
   bool realtime = true;
 };
 
@@ -63,7 +67,10 @@ Options parse_options(int argc, char** argv) {
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
     if (arg == "--config") options.config_path = next_value(i, argc, argv);
-    else if (arg == "--source") options.source = next_value(i, argc, argv);
+    else if (arg == "--source") {
+      options.source = next_value(i, argc, argv);
+      options.source_overridden = true;
+    }
     else if (arg == "--video") options.video_path = next_value(i, argc, argv);
     else if (arg == "--board-controller") {
       options.board_controller = next_value(i, argc, argv);
@@ -89,6 +96,10 @@ Options parse_options(int argc, char** argv) {
       options.state_max_frames_overridden = true;
     }
     else if (arg == "--seed") options.seed = std::stoul(next_value(i, argc, argv));
+    else if (arg == "--board-response-delay-ms") {
+      options.board_response_delay_ms = std::stoul(next_value(i, argc, argv));
+      options.board_response_delay_overridden = true;
+    }
     else if (arg == "--no-realtime") options.realtime = false;
     else if (arg == "--help") {
       std::cout
@@ -99,6 +110,7 @@ Options parse_options(int argc, char** argv) {
           << "  --board-controller uart|console override configured board adapter\n"
           << "  --state-min-frames N         override configured minimum duration\n"
           << "  --state-max-frames N         override configured maximum duration\n"
+          << "  --board-response-delay-ms N wait after a board command\n"
           << "  --seed N                     reproducible board sequence seed\n"
           << "  --runtime-dir DIR            contestant protocol files\n"
           << "  --shm-name NAME              POSIX shared memory name\n"
@@ -129,12 +141,25 @@ void apply_config(Options& options, const judge::JudgeConfig& config) {
   if (!options.board_controller_overridden) {
     options.board_controller = config.board_controller;
   }
+  // A config with no verified UART is intentionally usable on a development
+  // machine: default to the console adapter and synthetic frames. Explicit
+  // command-line choices still take precedence for advanced diagnostics.
+  if (!config.uart.protocol_ready) {
+    if (!options.board_controller_overridden) options.board_controller = "console";
+    if (!options.source_overridden) options.source = "synthetic";
+  }
   if (!options.fps_overridden) options.fps = config.frame_rate;
   if (!options.state_min_frames_overridden) {
     options.state_min_frames = seconds_to_frames(config.state_min_seconds, options.fps);
   }
   if (!options.state_max_frames_overridden) {
     options.state_max_frames = seconds_to_frames(config.state_max_seconds, options.fps);
+  }
+  if (!options.board_response_delay_overridden) {
+    options.board_response_delay_ms = config.board_response_delay_ms;
+  }
+  if (options.board_response_delay_ms > 10000) {
+    throw std::invalid_argument("--board-response-delay-ms must be between 0 and 10000");
   }
 
   if (options.fps != 30) {
@@ -378,8 +403,12 @@ int main(int argc, char** argv) {
               << " state_duration_seconds=" << config.state_min_seconds << ".."
               << config.state_max_seconds << " effective_frames="
               << options.state_min_frames << ".." << options.state_max_frames
+              << " board_response_delay_ms=" << options.board_response_delay_ms
               << " uart_protocol_ready="
               << (config.uart.protocol_ready ? "yes" : "no") << '\n'
+              << (!config.uart.protocol_ready
+                      ? "UART disabled: using console board and synthetic source unless explicitly overridden\n"
+                      : "")
               << "board_sequence_seed=" << seed
               << " color_map=0:red,1:blue"
               << " position_map=0:top-left,1:top-right,2:bottom-left,3:bottom-right\n"
@@ -393,13 +422,21 @@ int main(int argc, char** argv) {
 
     while (options.max_frames == 0 || frame_id < options.max_frames) {
       const bool state_changed = board_sequence.update(frame_id);
-      Clock::time_point command_completed_at{};
+      Clock::time_point command_ready_at{};
       if (state_changed) {
         if (!board_controller->apply(board_sequence.current(), frame_id)) {
           throw std::runtime_error("board command failed before frame " +
                                    std::to_string(frame_id));
         }
-        command_completed_at = Clock::now();
+        command_ready_at = Clock::now();
+        if (options.board_controller == "uart") {
+          command_ready_at +=
+              std::chrono::milliseconds(options.board_response_delay_ms);
+        }
+        if (options.realtime) {
+          next_frame_time = std::max(next_frame_time, command_ready_at);
+        }
+        std::this_thread::sleep_until(command_ready_at);
       }
       cv::Mat image;
       Clock::time_point timestamp;
@@ -408,7 +445,7 @@ int main(int argc, char** argv) {
           image.release();
           break;
         }
-      } while (state_changed && timestamp < command_completed_at);
+      } while (state_changed && timestamp < command_ready_at);
       if (image.empty()) break;
       runtime.publish(frame_id++, timestamp, image, board_sequence.current());
       if (options.realtime) {

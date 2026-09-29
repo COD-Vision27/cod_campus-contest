@@ -14,6 +14,7 @@ int main(int argc, char** argv) {
   assert(default_config.state_min_seconds == 2.0);
   assert(default_config.state_max_seconds == 3.0);
   assert(default_config.board_controller == "uart");
+  assert(default_config.board_response_delay_ms == 200);
   assert(default_config.uart.protocol_ready);
   assert(default_config.uart.device == "/dev/ttyACM0");
   assert(default_config.uart.baud_rate == 115200);
@@ -38,7 +39,7 @@ int main(int argc, char** argv) {
 competition:
   frame_rate: 30
   state_duration_seconds: { minimum: 2.0, maximum: 3.0 }
-board: { controller: "console" }
+board: { controller: "console", response_delay_ms: 0 }
 uart:
   protocol_ready: 0
   device: ""
@@ -68,6 +69,7 @@ uart:
   assert(config.state_min_seconds == 2.0);
   assert(config.state_max_seconds == 3.0);
   assert(config.board_controller == "console");
+  assert(config.board_response_delay_ms == 0);
   assert(!config.uart.protocol_ready);
   assert(config.uart.digit_values_hex.size() == 10);
   assert(config.uart.position_values_hex.size() == 4);

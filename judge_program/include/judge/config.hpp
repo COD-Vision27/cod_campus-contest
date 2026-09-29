@@ -37,6 +37,8 @@ struct JudgeConfig {
   double state_min_seconds = 2.0;
   double state_max_seconds = 3.0;
   std::string board_controller = "console";
+  // Time for the physical board to refresh after a successful command write.
+  std::uint32_t board_response_delay_ms = 200;
   UartConfig uart;
 };
 

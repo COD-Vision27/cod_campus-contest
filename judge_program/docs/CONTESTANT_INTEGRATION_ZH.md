@@ -50,10 +50,12 @@ contestant_program OUTPUT_PREDICTIONS_PATH
 
 ## 4. 从官方示例改造
 
-示例文件：
+示例工程：
 
 ```text
-judge_program/examples/contestant_example.cpp
+judge_program/contestant_program/
+|-- CMakeLists.txt
+`-- src/main.cpp
 ```
 
 它已完成：
@@ -121,6 +123,15 @@ target_link_libraries(contestant PRIVATE ${OpenCV_LIBS} pthread rt)
 ```
 
 选手也可以把 `include/judge/frame_protocol.hpp` 随提交复制一份，但赛前必须检查 `kFrameProtocolVersion`、`SharedFrameHeader` 大小和字段与裁判版本一致。
+
+官方模板可直接构建：
+
+```bash
+cd judge_program
+./scripts/build_contestant.sh ./contestant_program
+```
+
+`build_contestant.sh` 只调用选手目录内的 `CMakeLists.txt`。选手可以在 `contestant_program/` 中增加自己的源码、库和构建目标，或完全替换该 CMake 文件；裁判主工程不会替选手链接这些依赖。
 
 构建：
 
