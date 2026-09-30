@@ -12,7 +12,7 @@ set(JUDGE_PROGRAM_DIR "${CMAKE_CURRENT_LIST_DIR}/.." CACHE PATH
 
 find_package(OpenCV REQUIRED COMPONENTS core highgui)
 
-add_executable(contestant_example src/main.cpp)
+add_executable(contestant_example src/contestant_example.cpp)
 target_include_directories(contestant_example PRIVATE
     "${JUDGE_PROGRAM_DIR}/include")
 target_link_libraries(contestant_example PRIVATE ${OpenCV_LIBS} pthread rt)
