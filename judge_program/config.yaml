@@ -15,8 +15,8 @@ board:
   response_delay_ms: 200
 
 # Protocol values are transcribed from ../SERIAL_PROTOCOL.md.
-# Set protocol_ready to 0 on a development machine without the board. When no
-# command-line override is provided, the judge then uses console + synthetic mode.
+# Without a --source override, protocol_ready=1 selects the HikRobot camera;
+# protocol_ready=0 selects console + synthetic mode and does not open the UART.
 uart:
   protocol_ready: 1
   # Linux default for the documented STM32 USB virtual COM port; adjust if needed.

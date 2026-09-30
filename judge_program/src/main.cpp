@@ -105,7 +105,7 @@ Options parse_options(int argc, char** argv) {
       std::cout
           << "Usage: vision_judge [options]\n"
           << "  --config FILE                YAML configuration (default config.yaml)\n"
-          << "  --source synthetic|video|hikrobot\n"
+          << "  --source synthetic|video|hikrobot (default: auto from UART readiness)\n"
           << "  --video FILE                 video source path\n"
           << "  --board-controller uart|console override configured board adapter\n"
           << "  --state-min-frames N         override configured minimum duration\n"
@@ -147,6 +147,8 @@ void apply_config(Options& options, const judge::JudgeConfig& config) {
   if (!config.uart.protocol_ready) {
     if (!options.board_controller_overridden) options.board_controller = "console";
     if (!options.source_overridden) options.source = "synthetic";
+  } else if (!options.source_overridden) {
+    options.source = "hikrobot";
   }
   if (!options.fps_overridden) options.fps = config.frame_rate;
   if (!options.state_min_frames_overridden) {
@@ -405,7 +407,8 @@ int main(int argc, char** argv) {
               << options.state_min_frames << ".." << options.state_max_frames
               << " board_response_delay_ms=" << options.board_response_delay_ms
               << " uart_protocol_ready="
-              << (config.uart.protocol_ready ? "yes" : "no") << '\n'
+              << (config.uart.protocol_ready ? "yes" : "no")
+              << " image_source=" << options.source << '\n'
               << (!config.uart.protocol_ready
                       ? "UART disabled: using console board and synthetic source unless explicitly overridden\n"
                       : "")
@@ -415,6 +418,9 @@ int main(int argc, char** argv) {
               << (options.board_controller == "console"
                       ? "warning: board controller is console-only; no physical UART command is sent\n"
                       : "board controller: UART physical commands enabled\n")
+              << ((options.board_controller == "uart" && options.source == "synthetic")
+                      ? "warning: UART board is active but image_source=synthetic; contestants will not receive camera frames\n"
+                      : "")
               << std::flush;
     const auto interval = std::chrono::nanoseconds(1'000'000'000LL / options.fps);
     auto next_frame_time = Clock::now();

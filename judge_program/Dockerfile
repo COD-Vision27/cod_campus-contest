@@ -10,4 +10,4 @@ COPY judge_program/ /workspace/judge_program/
 RUN cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DENABLE_HIKROBOT=OFF && \
     cmake --build build -j"$(nproc)" && ctest --test-dir build --output-on-failure
 
-CMD ["./build/vision_judge", "--source", "synthetic", "--max-frames", "300"]
+CMD ["./build/vision_judge", "--board-controller", "console", "--source", "synthetic", "--max-frames", "300"]

@@ -43,4 +43,11 @@ cmake -S . -B build \
   --board-controller console --source synthetic --max-frames 300 --seed 123
 ```
 
-使用真实灯板时去掉 `--board-controller console`，并确认 `config.yaml` 中的串口和 `board.response_delay_ms` 已按硬件调整。
+上面是纯软件合成图联调。使用真实灯板和海康相机时，不要保留 `--source synthetic`，应执行：
+
+```bash
+./scripts/run_match.sh ./contestant_program/build/contestant_example \
+  --source hikrobot --max-frames 300 --seed 123
+```
+
+当 `config.yaml` 中 `uart.protocol_ready: 1` 时，省略 `--source hikrobot` 也会默认选择海康相机。启动后必须检查裁判日志包含 `image_source=hikrobot`；如果显示 `image_source=synthetic`，说明命令行仍显式选择了合成图。

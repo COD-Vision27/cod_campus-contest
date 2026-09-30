@@ -22,10 +22,10 @@ contestant_executable=$(realpath "$contestant_input")
 project_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 if [[ -n "${JUDGE_BIN:-}" ]]; then
   judge_input=$JUDGE_BIN
-elif [[ -x "$project_dir/build/vision_judge" ]]; then
-  judge_input="$project_dir/build/vision_judge"
-else
+elif [[ -x "$project_dir/build-hik/vision_judge" ]]; then
   judge_input="$project_dir/build-hik/vision_judge"
+else
+  judge_input="$project_dir/build/vision_judge"
 fi
 if [[ ! -x "$judge_input" ]]; then
   echo "judge executable is missing or not executable: $judge_input" >&2
@@ -59,6 +59,8 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM
 
 cd "$project_dir"
+echo "judge executable: $judge_executable"
+echo "contestant executable: $contestant_executable"
 "$judge_executable" "$@" --runtime-dir "$runtime_dir" &
 judge_pid=$!
 

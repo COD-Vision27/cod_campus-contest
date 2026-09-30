@@ -225,6 +225,16 @@ JUDGE_BIN="$PWD/build-hik/vision_judge" \
   --gain 10.0
 ```
 
+当 `config.yaml` 中 `uart.protocol_ready: 1` 且 `build-hik/vision_judge` 已构建时，可简化为：
+
+```bash
+./scripts/run_match.sh \
+  ./contestant_program/build/contestant_example \
+  --vid-pid 2bdf:0001
+```
+
+启动日志必须显示 `image_source=hikrobot`。软件测试命令里的 `--source synthetic` 是显式覆盖，实机联调时必须删除或改成 `--source hikrobot`。
+
 脚本固定使用 `judge_program/runtime`，并完成：
 
 1. 验证裁判与选手可执行文件。

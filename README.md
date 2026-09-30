@@ -51,6 +51,6 @@ ctest --test-dir build --output-on-failure
 
 默认会读取 `judge_program/config.yaml`，其中 2.0 至 3.0 秒在 30 FPS 下自动换算为 60 至 90 帧。UART 命令写入成功后默认等待 `board.response_delay_ms=200` 毫秒，确认灯板稳定后才发布新状态帧；可按硬件响应速度调整。不启动选手程序时，终端应输出灯板命令、颜色和数字真值以及 `answer=MISSING result=WRONG`。无硬件联调时可使用 `--board-controller console`。
 
-如果将 `judge_program/config.yaml` 中的 `uart.protocol_ready` 设为 `0`，且不传入命令行覆盖，裁判会自动使用无串口的 `console + synthetic` 软件联调模式。
+未显式传入 `--source` 时，`uart.protocol_ready: 1` 会使用海康相机，`uart.protocol_ready: 0` 会自动使用无串口的 `console + synthetic` 软件联调模式。现场应检查启动日志中的 `image_source=`。
 
 选手程序不再绑定裁判主 CMake。进入 `judge_program/contestant_program/` 后，可使用模板的 CMake，也可替换成选手自己的工程和依赖；构建完成后把实际可执行文件路径传给 `scripts/run_match.sh`。

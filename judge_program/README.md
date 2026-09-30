@@ -106,7 +106,7 @@ judge_program/
 
 `board.response_delay_ms` 是灯板物理响应等待时间，默认 200ms。每次 UART 命令成功写入后，裁判先等待该时间，再接受相机帧作为新状态的第一帧；等待期间的旧帧不会发布或评分。若实物灯板切换较慢，可在 `config.yaml` 中增大该值，范围为 0 至 10000ms。命令行 `--board-response-delay-ms N` 可用于单次覆盖。`console` 控制器没有物理灯板，不会执行这段等待。
 
-将 `uart.protocol_ready` 改为 `0` 后，如果没有显式传入 `--board-controller` 或 `--source`，裁判会自动切换为 `console` 灯板控制器和 `synthetic` 合成图像源，不访问串口。启动日志会打印 `UART disabled`。命令行显式参数优先，便于调试特殊图像源。
+图像源会在未传入 `--source` 时自动选择：`uart.protocol_ready: 1` 使用 `hikrobot`，`uart.protocol_ready: 0` 使用 `synthetic`。后一种模式还会自动切换为 `console` 灯板控制器，不访问串口。启动日志会打印最终的 `image_source=hikrobot` 或 `image_source=synthetic`。命令行显式参数优先。
 
 UART 配置已按工作区根目录的 `SERIAL_PROTOCOL.md` 填入 12 字节灯板帧、颜色/数字/位置编码和成功应答。当前使用突变固定亮度模式（亮度 `0x40`），呼吸模式关闭；显示位置映射为协议编码 `1=左上, 2=左下, 3=右上, 4=右下`。`device` 默认是 Linux 常见的 `/dev/ttyACM0`，若系统枚举路径不同需要修改。
 
@@ -201,7 +201,7 @@ chmod +x /absolute/path/to/contestant_program
 
 `run_match.sh` 先启动裁判，等共享内存出现后再启动选手程序。它把答案路径作为选手程序的第一个命令行参数。如果选手程序还需其他参数，可使用一个包装脚本转发。
 
-未设置 `JUDGE_BIN` 时，脚本优先使用 `build/vision_judge`；如果该文件不存在或不可执行，则自动回退到 `build-hik/vision_judge`。也可以通过 `JUDGE_BIN=/path/to/vision_judge` 明确指定裁判版本。
+未设置 `JUDGE_BIN` 时，脚本优先使用支持海康相机的 `build-hik/vision_judge`；如果该文件不存在或不可执行，才回退到 `build/vision_judge`。也可以通过 `JUDGE_BIN=/path/to/vision_judge` 明确指定裁判版本。
 
 海康版本：
 
@@ -210,6 +210,15 @@ JUDGE_BIN=./build-hik/vision_judge \
 ./scripts/run_match.sh /absolute/path/to/contestant_program \
   --source hikrobot --vid-pid 2bdf:0001
 ```
+
+默认配置中 `protocol_ready: 1`，因此也可省略 `JUDGE_BIN` 和 `--source hikrobot`：
+
+```bash
+./scripts/run_match.sh ./contestant_program/build/contestant_example \
+  --vid-pid 2bdf:0001
+```
+
+实机运行不要沿用合成测试命令中的 `--source synthetic`，因为显式命令行参数会覆盖自动选择。
 
 ## 7. 图像源
 
@@ -244,7 +253,7 @@ JUDGE_BIN=./build-hik/vision_judge \
 | 参数 | 默认值 | 说明 |
 |---|---:|---|
 | `--config FILE` | `config.yaml` | YAML 配置路径，相对于启动时工作目录 |
-| `--source` | `synthetic` | `synthetic` / `video` / `hikrobot` |
+| `--source` | 自动 | `protocol_ready=1` 默认 `hikrobot`，否则默认 `synthetic`；可显式覆盖 |
 | `--video FILE` | 空 | `video` 模式必填 |
 | `--board-controller` | 配置值（当前为 `uart`） | 覆盖为 `uart` 或 `console` |
 | `--state-min-frames` | YAML 换算 | 覆盖配置的最少帧数，仅建议测试时使用 |
