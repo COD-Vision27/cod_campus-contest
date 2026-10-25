@@ -22,6 +22,7 @@ struct UartConfig {
   std::string color_red_hex;
   std::string color_blue_hex;
   std::vector<std::string> digit_values_hex;
+  // TL, TR, BL, BR; each value contains the three hex bytes X Y SIZE.
   std::vector<std::string> position_values_hex;
   std::string checksum;
 

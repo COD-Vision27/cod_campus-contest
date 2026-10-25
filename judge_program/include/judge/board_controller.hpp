@@ -9,11 +9,15 @@
 
 namespace judge {
 
+// Encode and validate the current 14-byte, fixed-brightness board protocol.
+std::vector<unsigned char> encode_board_command(const UartConfig& config,
+                                               const BoardState& state);
+
 class BoardController {
  public:
   virtual ~BoardController() = default;
 
-  // Return true only after the board command has been accepted for sending.
+  // UART returns true only after the board has acknowledged the command.
   virtual bool apply(const BoardState& state, std::uint64_t effective_frame_id) = 0;
 };
 
@@ -37,6 +41,7 @@ class UartBoardController final : public BoardController {
   bool send_once(const BoardState& state);
   int fd_ = -1;
   UartConfig config_;
+  std::string last_error_;
 };
 
 class BoardSequence {

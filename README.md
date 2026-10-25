@@ -13,6 +13,7 @@
 - 编写或接入选手程序：[选手程序接入指南](judge_program/docs/CONTESTANT_INTEGRATION_ZH.md)
 - 查看完整规则、运行流程和排障：[裁判程序使用与开发说明](裁判程序使用说明.md)
 - 修改海康相机封装：[HikRobot Camera 封装开发文档](hikrobot_camera_extracted/DEVELOPMENT_ZH.md)
+- 最新灯板串口协议：[readme.md](readme.md)（小写文件名，14 字节命令与必读应答；`SERIAL_PROTOCOL.md` 为旧版）
 
 ## 项目结构
 
@@ -49,7 +50,7 @@ ctest --test-dir build --output-on-failure
 ./build/vision_judge --board-controller console --source synthetic --max-frames 10 --seed 123
 ```
 
-默认会读取 `judge_program/config.yaml`，其中 2.0 至 3.0 秒在 30 FPS 下自动换算为 60 至 90 帧。UART 命令写入成功后默认等待 `board.response_delay_ms=200` 毫秒，确认灯板稳定后才发布新状态帧；可按硬件响应速度调整。不启动选手程序时，终端应输出灯板命令、颜色和数字真值以及 `answer=MISSING result=WRONG`。无硬件联调时可使用 `--board-controller console`。
+默认会读取 `judge_program/config.yaml`，其中 2.0 至 3.0 秒在 30 FPS 下自动换算为 60 至 90 帧。UART 命令收到成功应答后默认等待 `board.response_delay_ms=200` 毫秒，再发布新状态帧；可按硬件响应速度调整。不启动选手程序时，终端应输出灯板命令、颜色和数字真值以及 `answer=MISSING result=WRONG`。无硬件联调时可使用 `--board-controller console --source synthetic`。
 
 未显式传入 `--source` 时，`uart.protocol_ready: 1` 会使用海康相机，`uart.protocol_ready: 0` 会自动使用无串口的 `console + synthetic` 软件联调模式。现场应检查启动日志中的 `image_source=`。
 

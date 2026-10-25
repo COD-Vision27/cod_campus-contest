@@ -1,8 +1,10 @@
 #include "judge/board_controller.hpp"
 
-#include <array>
 #include <algorithm>
 #include <cerrno>
+#include <chrono>
+#include <cctype>
+#include <climits>
 #include <cstring>
 #include <fcntl.h>
 #include <iostream>
@@ -19,7 +21,10 @@ std::vector<unsigned char> parse_hex(const std::string& text) {
   std::vector<unsigned char> bytes;
   std::string token;
   while (input >> token) {
-    if (token.size() != 2) {
+    if (token.size() != 2 ||
+        !std::all_of(token.begin(), token.end(), [](unsigned char ch) {
+          return std::isxdigit(ch) != 0;
+        })) {
       throw std::runtime_error("UART hex byte must contain 2 digits: " + token);
     }
     unsigned int value = 0;
@@ -87,15 +92,53 @@ void configure_port(int fd, const judge::UartConfig& config) {
   }
 }
 
-bool wait_fd(int fd, short events, std::uint32_t timeout_ms) {
-  pollfd descriptor{fd, events, 0};
-  const int result = poll(&descriptor, 1, static_cast<int>(timeout_ms));
-  return result > 0 && (descriptor.revents & events) != 0;
+using Clock = std::chrono::steady_clock;
+
+bool wait_fd(int fd, short events, Clock::time_point deadline) {
+  while (Clock::now() < deadline) {
+    const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+        deadline - Clock::now()).count();
+    pollfd descriptor{fd, events, 0};
+    const int result = poll(&descriptor, 1,
+        static_cast<int>(std::min<long long>(remaining + 1, INT_MAX)));
+    if (result < 0 && errno == EINTR) continue;
+    return result > 0 && (descriptor.revents & events) != 0;
+  }
+  return false;
 }
 
 }  // namespace
 
 namespace judge {
+
+std::vector<unsigned char> encode_board_command(const UartConfig& config,
+                                               const BoardState& state) {
+  if (state.color < 0 || state.color > 1 || state.digit < 0 || state.digit > 9 ||
+      state.position < 0 || state.position > 3 ||
+      config.digit_values_hex.size() != 10 || config.position_values_hex.size() != 4) {
+    throw std::invalid_argument("invalid board state or UART mapping");
+  }
+  const auto position = parse_hex(config.position_values_hex[state.position]);
+  if (position.size() != 3) {
+    throw std::runtime_error("uart.protocol.position_values_hex entries must contain X Y SIZE (3 bytes); legacy panel codes are unsupported");
+  }
+  std::string frame_text = config.board_command_hex_template;
+  frame_text = replace_all(frame_text, "{color}",
+      state.color == 0 ? config.color_red_hex : config.color_blue_hex);
+  frame_text = replace_all(frame_text, "{digit}", config.digit_values_hex[state.digit]);
+  frame_text = replace_all(frame_text, "{position}", config.position_values_hex[state.position]);
+  const auto frame = parse_hex(frame_text);
+  if (frame.size() != 14) {
+    throw std::runtime_error("UART protocol requires a 14-byte command frame (see ../readme.md)");
+  }
+  if (frame[0] != 0xff || frame[13] != 0x0d || frame[1] != 1 ||
+      frame[2] != static_cast<unsigned char>('0' + state.digit) ||
+      frame[3] > 15 || frame[4] > 15 || frame[5] < 1 || frame[5] > 4 ||
+      frame[6] != state.color || frame[7] != 0) {
+    throw std::runtime_error("invalid UART command: check HEAD/EN/ASCII/X/Y/SIZE/COLOR/fixed MODE");
+  }
+  return frame;
+}
 
 bool ConsoleBoardController::apply(const BoardState& state,
                                    std::uint64_t effective_frame_id) {
@@ -107,6 +150,24 @@ bool ConsoleBoardController::apply(const BoardState& state,
 }
 
 UartBoardController::UartBoardController(const UartConfig& config) : config_(config) {
+  if (!config_.ack_required || config_.ack_timeout_ms == 0 ||
+      config_.write_timeout_ms == 0) {
+    throw std::runtime_error("current UART protocol requires ack.required: 1 and positive ACK/write timeouts");
+  }
+  std::vector<unsigned char> expected_ack(14, 0);
+  expected_ack.front() = 0xff;
+  expected_ack.back() = 0x0d;
+  if (parse_hex(config_.ack_success_hex) != expected_ack) {
+    throw std::runtime_error("current UART protocol requires the 14-byte status-0 success ACK");
+  }
+  // Reject obsolete or invalid YAML before opening the port or sending bytes.
+  for (int color = 0; color < 2; ++color) {
+    for (int digit = 0; digit < 10; ++digit) {
+      for (int position = 0; position < 4; ++position) {
+        encode_board_command(config_, BoardState{color, digit, position});
+      }
+    }
+  }
   fd_ = open(config_.device.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK);
   if (fd_ < 0) {
     throw std::runtime_error("cannot open UART " + config_.device + ": " +
@@ -126,28 +187,13 @@ UartBoardController::~UartBoardController() {
 }
 
 bool UartBoardController::send_once(const BoardState& state) {
-  if (state.color < 0 || state.color > 1 || state.digit < 0 || state.digit > 9 ||
-      state.position < 0 || state.position > 3) return false;
-  const std::array<std::string, 2> colors = {config_.color_red_hex, config_.color_blue_hex};
-  std::string frame_text = config_.board_command_hex_template;
-  frame_text = replace_all(frame_text, "{color}", colors[static_cast<std::size_t>(state.color)]);
-  frame_text = replace_all(frame_text, "{digit}", config_.digit_values_hex[static_cast<std::size_t>(state.digit)]);
-  frame_text = replace_all(frame_text, "{position}", config_.position_values_hex[static_cast<std::size_t>(state.position)]);
-  const auto frame = parse_hex(frame_text);
-  if (frame.size() != 12) {
-    throw std::runtime_error("UART protocol requires a 12-byte command frame");
-  }
-  std::vector<unsigned char> expected_ack;
-  if (config_.ack_required) {
-    expected_ack = parse_hex(config_.ack_success_hex);
-    if (expected_ack.size() != 12) {
-      throw std::runtime_error("UART protocol requires a 12-byte ACK frame");
-    }
-    tcflush(fd_, TCIFLUSH);
-  }
+  const auto frame = encode_board_command(config_, state);
+  last_error_ = "write timeout or disconnected device";
+  const auto write_deadline = Clock::now() +
+      std::chrono::milliseconds(config_.write_timeout_ms);
   std::size_t written = 0;
   while (written < frame.size()) {
-    if (!wait_fd(fd_, POLLOUT, config_.write_timeout_ms)) return false;
+    if (!wait_fd(fd_, POLLOUT, write_deadline)) return false;
     const ssize_t count = write(fd_, frame.data() + written, frame.size() - written);
     if (count < 0) {
       if (errno == EINTR || errno == EAGAIN) continue;
@@ -156,37 +202,58 @@ bool UartBoardController::send_once(const BoardState& state) {
     if (count == 0) return false;
     written += static_cast<std::size_t>(count);
   }
-  if (!config_.ack_required) return true;
-  std::vector<unsigned char> response(expected_ack.size());
-  std::size_t received = 0;
-  while (received < response.size()) {
-    if (!wait_fd(fd_, POLLIN, config_.ack_timeout_ms)) return false;
-    const ssize_t count = read(fd_, response.data() + received, response.size() - received);
+  // Each command must consume its reply. One overall deadline prevents slow
+  // or malformed streams from extending the wait indefinitely.
+  last_error_ = "ACK timeout or disconnected device (expected 14-byte reply)";
+  const auto ack_deadline = Clock::now() +
+      std::chrono::milliseconds(config_.ack_timeout_ms);
+  std::vector<unsigned char> response;
+  while (wait_fd(fd_, POLLIN, ack_deadline)) {
+    unsigned char byte = 0;
+    const ssize_t count = read(fd_, &byte, 1);
     if (count < 0) {
       if (errno == EINTR || errno == EAGAIN) continue;
       return false;
     }
     if (count == 0) return false;
-    received += static_cast<std::size_t>(count);
+    if (response.empty() && byte != 0xff) continue;
+    response.push_back(byte);
+    if (response.size() < 14) continue;
+    const bool valid = response.front() == 0xff && response.back() == 0x0d &&
+        std::all_of(response.begin() + 2, response.end() - 1,
+                    [](unsigned char value) { return value == 0; });
+    if (valid) {
+      if (response[1] != 0) {
+        last_error_ = "board rejected command, ACK status=" + std::to_string(response[1]);
+        return false;
+      }
+      last_error_.clear();
+      return true;
+    }
+    // Discard a bad candidate and resynchronize on the next frame header.
+    response.erase(response.begin());
+    response.erase(response.begin(), std::find(response.begin(), response.end(), 0xff));
   }
-  return std::equal(response.begin(), response.end(), expected_ack.begin());
+  return false;
 }
 
 bool UartBoardController::apply(const BoardState& state,
                                 std::uint64_t effective_frame_id) {
-  for (std::uint32_t attempt = 0; attempt <= config_.retry_count; ++attempt) {
+  for (std::uint64_t attempt = 0; attempt <= config_.retry_count; ++attempt) {
     if (send_once(state)) {
       std::cout << "[board command] mode=uart device=" << config_.device
                 << " effective_frame=" << effective_frame_id << " color=" << state.color
                 << " digit=" << state.digit << " position=" << state.position
-                << " ack=" << (config_.ack_required ? "OK" : "disabled")
+                << " xy_size_hex=\"" << config_.position_values_hex[state.position] << '"'
+                << " ack=OK frame_bytes=14"
                 << " attempts=" << (attempt + 1) << '\n' << std::flush;
       return true;
     }
   }
   std::cerr << "[board command] mode=uart device=" << config_.device
             << " effective_frame=" << effective_frame_id << " ack=FAILED attempts="
-            << (config_.retry_count + 1) << '\n' << std::flush;
+            << (static_cast<std::uint64_t>(config_.retry_count) + 1)
+            << " error=" << last_error_ << '\n' << std::flush;
   return false;
 }
 

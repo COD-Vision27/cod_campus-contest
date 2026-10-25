@@ -2,7 +2,7 @@
 
 `judge_program` 生成灯板颜色、数字和位置，在命令成功下发后采集图像，通过 POSIX 共享内存发布 BGR 帧，然后实时读取选手答案并评分。
 
-> 灯板协议已记录在工作区根目录 `SERIAL_PROTOCOL.md` 并写入 `config.yaml`。当前默认配置使用 UART 控制器向 `/dev/ttyACM0` 发送固定亮度命令；新协议不返回 ACK。
+> 最新灯板协议见工作区根目录 [readme.md](../readme.md)（注意小写文件名）。当前使用 14 字节命令和 14 字节应答，`config.yaml` 已同步；`SERIAL_PROTOCOL.md` 是不兼容的旧版记录。
 
 ## 1. 规则与真值
 
@@ -88,6 +88,7 @@ judge_program/
 |-- docs/CONTESTANT_INTEGRATION_ZH.md 选手接入协议
 |-- scripts/run_match.sh             裁判和选手程序联合启动
 |-- scripts/build_contestant.sh     调用选手工程自己的 CMakeLists.txt
+|-- tools/board_uart_test.cpp       灯板串口实机测试入口（无需相机）
 |-- tests/                           配置、灯板、文件协议和评分测试
 `-- runtime/                         运行时自动创建，不进 Git
     |-- predictions.csv              选手实时答案通道
@@ -104,13 +105,31 @@ judge_program/
 
 当前默认配置把状态保持时间设为 2.0 至 3.0 秒。裁判启动时按 30 FPS 换算成 60 至 90 帧并打印换算结果。修改 YAML 后要重启裁判才会生效。
 
-`board.response_delay_ms` 是灯板物理响应等待时间，默认 200ms。每次 UART 命令成功写入后，裁判先等待该时间，再接受相机帧作为新状态的第一帧；等待期间的旧帧不会发布或评分。若实物灯板切换较慢，可在 `config.yaml` 中增大该值，范围为 0 至 10000ms。命令行 `--board-response-delay-ms N` 可用于单次覆盖。`console` 控制器没有物理灯板，不会执行这段等待。
+`board.response_delay_ms` 是灯板物理响应等待时间，默认 200ms。每次 UART 命令收到成功应答后，裁判先等待该时间，再接受相机帧作为新状态的第一帧；等待期间的旧帧不会发布或评分。若实物灯板切换较慢，可在 `config.yaml` 中增大该值，范围为 0 至 10000ms。命令行 `--board-response-delay-ms N` 可用于单次覆盖。`console` 控制器没有物理灯板，不会执行这段等待。
 
 图像源会在未传入 `--source` 时自动选择：`uart.protocol_ready: 1` 使用 `hikrobot`，`uart.protocol_ready: 0` 使用 `synthetic`。后一种模式还会自动切换为 `console` 灯板控制器，不访问串口。启动日志会打印最终的 `image_source=hikrobot` 或 `image_source=synthetic`。命令行显式参数优先。
 
-UART 配置已按工作区根目录的 `SERIAL_PROTOCOL.md` 填入 12 字节灯板帧、颜色/数字/位置编码和成功应答。当前使用突变固定亮度模式（亮度 `0x40`），呼吸模式关闭；显示位置映射为协议编码 `1=左上, 2=左下, 3=右上, 4=右下`。`device` 默认是 Linux 常见的 `/dev/ttyACM0`，若系统枚举路径不同需要修改。
+UART 配置按根目录 `readme.md` 的最新协议发送 14 字节完整状态：`FF EN CHAR X Y SIZE COLOR MODE BRIGHT BMIN BMAX PER_L PER_H 0D`。比赛只用数字 0..9、红蓝颜色、固定亮度 `0x40`（64），`MODE=0`，呼吸字段全部填 0。`device` 默认为 `/dev/ttyACM0`。
 
-UART 控制器已完成带超时的非阻塞发送。无 ACK 模式下写入 12 字节后立即返回，不会等待串口回应；若未连接灯板或设备路径不同，启动会因端口打开/写入失败而停止。门控命令不属于当前灯板协议。
+`position_values_hex` 仍按位置 0/1/2/3（左上、右上、左下、右下）排列，但每项现在是三个十六进制字节 `X Y SIZE`，会一起替换模板中的 `{position}`：
+
+| 位置 | YAML 值 | X/Y（十进制） | 字模 |
+|---|---|---|---|
+| 0 左上 | `01 00 01` | 1, 0 | 5×7 |
+| 1 右上 | `09 00 01` | 9, 0 | 5×7 |
+| 2 左下 | `01 08 01` | 1, 8 | 5×7 |
+| 3 右下 | `09 08 01` | 9, 8 | 5×7 |
+
+`X/Y` 是字模左上角，范围为 0..15。`SIZE=1/2/3/4` 分别为 5×7、6×8、8×11、10×14；四象限比赛默认使用 1 档，修改时注意字模不能超出预期象限。
+
+每发送一包，必须读走一包 14 字节应答，避免固件 USB 发送忙导致后续解析停滞。`ack.required` 必须为 `1`，`timeout_ms` 默认 1000；收到 `FF 00 00 00 00 00 00 00 00 00 00 00 00 0D` 才算成功。状态 1 表示字段非法，超时或拒绝会中止比赛，不会将该状态用于后续取图。程序支持分段应答和帧头重新同步，读写均有总超时。默认 `retry_count: 0`；协议没有事务编号，建议排除错误后重新启动，避免延迟应答与重发混淆。门控命令不属于当前协议。
+
+例如红色数字 5、左上象限、亮度 64：
+
+```text
+发送：FF 01 35 01 00 01 00 00 40 00 00 00 00 0D
+应答：FF 00 00 00 00 00 00 00 00 00 00 00 00 0D
+```
 
 UART 字段含义：
 
@@ -119,16 +138,16 @@ UART 字段含义：
 | `device` | 串口设备路径或稳定 udev 名 |
 | `baud_rate`, `data_bits`, `parity`, `stop_bits`, `flow_control` | 串口基本参数 |
 | `write_timeout_ms`, `retry_count` | 写入超时和失败重试 |
-| `board_command_hex_template` | 完整 12 字节灯板命令帧模板 |
+| `board_command_hex_template` | 完整 14 字节灯板命令帧模板 |
 | `color_red_hex`, `color_blue_hex` | 红色和蓝色的协议值 |
 | `digit_values_hex` | 下标 0..9 对应的 10 个数字协议值 |
-| `position_values_hex` | 左上、右上、左下、右下的 4 个协议值 |
+| `position_values_hex` | 左上、右上、左下、右下的 4 组 `X Y SIZE` 字节 |
 | `byte_order`, `checksum` | 多字节字段字节序及帧尾说明；当前关闭呼吸，不使用周期字段，也无额外校验和 |
-| `ack.*` | 保留的兼容配置；当前协议 `required: 0`，不读取 ACK |
+| `ack.*` | `required: 1`，14 字节成功应答和读取总超时 |
 | `door.open_command_hex` | 实体开门命令 |
 | `notes` | 协议版本、联调结论或其他备注 |
 
-`protocol_ready` 已设为 `1`，因为已完成串口命令发送验证。正式比赛前仍需确认设备路径、位置方向和断线处理。
+`protocol_ready` 保持为 `1`，使用 UART 与海康相机模式。升级固件后需实机确认新协议的 ACK、位置方向和断线处理；无硬件时将其设为 `0` 进入合成模式。
 
 ## 4. 使用前置
 
@@ -174,6 +193,29 @@ export LD_LIBRARY_PATH="$PWD/../hikrobot_camera_extracted/sdk/lib/amd64:${LD_LIB
 ```
 
 ARM64 将 `amd64` 改为 `arm64`。
+
+### 5.1 单独测试灯板
+
+`board_controller_test` 是状态序列单元测试，`uart_protocol_test` 使用伪串口；这两个测试都不会给实体灯板发送指令。连接灯板后，在 `judge_program/` 下运行专用实机工具：
+
+```bash
+./build-hik/board_uart_test
+```
+
+它读取 `config.yaml`，默认向 `/dev/ttyACM0` 发送 8 个状态，间隔 2.5 秒：红色数字 0/1/2/3 依次出现在左上/右上/左下/右下，然后蓝色数字 4/5/6/7 依次出现在这四个象限。终端打印每次发送的 14 字节报文和 ACK 结果，任一失败立即停止。全部通过时打印 `PASS`，结束后保留最后一个显示状态。此工具不启动相机、选手程序或评分，不要与其他占用该串口的程序同时运行。
+
+```bash
+# 只发送第一个状态：红色 0，左上象限
+./build-hik/board_uart_test --count 1
+
+# 指定设备、配置和显示间隔
+./build-hik/board_uart_test --config config.yaml --device /dev/ttyACM0 --interval-ms 3000
+
+# 只检查即将发送的报文，不访问串口
+./build-hik/board_uart_test --dry-run
+```
+
+普通版构建也提供 `./build/board_uart_test`。从其他目录运行时应通过 `--config` 指定配置文件路径。实机工具要求 `uart.protocol_ready: 1`，`--dry-run` 不受该限制。
 
 ## 6. 载入选手程序
 
@@ -303,7 +345,7 @@ board_sequence_seed=123 color_map=0:red,1:blue position_map=0:top-left,1:top-rig
 
 ## 11. 正式比赛检查
 
-- 已实现真实 UART `BoardController`；无 ACK 协议下 `apply()` 成功表示 12 字节已写入串口内核缓冲区。
+- 已实现真实 UART `BoardController`；`apply()` 成功表示已读完 14 字节状态 0 应答，之后再等待配置的灯板稳定时间。
 - 物理灯板 0/1/2/3 与相机图像左上/右上/左下/右下一致。
 - 已用红、蓝实物验证 Bayer 转 BGR 通道顺序。
 - 曝光、增益、焦距、白平衡和灯板位置已固定。

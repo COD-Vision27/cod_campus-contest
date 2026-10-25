@@ -22,6 +22,11 @@ add_executable(vision_judge src/main.cpp)
 target_link_libraries(vision_judge PRIVATE judge_core)
 target_compile_options(vision_judge PRIVATE -Wall -Wextra -Wpedantic)
 
+# Manual hardware diagnostic, deliberately excluded from unattended CTest runs.
+add_executable(board_uart_test tools/board_uart_test.cpp)
+target_link_libraries(board_uart_test PRIVATE judge_core)
+target_compile_options(board_uart_test PRIVATE -Wall -Wextra -Wpedantic)
+
 if(ENABLE_HIKROBOT)
   add_subdirectory(../hikrobot_camera_extracted hikrobot_camera_build)
   target_link_libraries(vision_judge PRIVATE hikrobot_camera)
@@ -49,3 +54,9 @@ target_include_directories(config_test PRIVATE include)
 target_link_libraries(config_test PRIVATE ${OpenCV_LIBS})
 target_compile_options(config_test PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
 add_test(NAME config_test COMMAND config_test ${CMAKE_CURRENT_SOURCE_DIR}/config.yaml)
+
+add_executable(uart_protocol_test tests/uart_protocol_test.cpp)
+target_link_libraries(uart_protocol_test PRIVATE judge_core)
+target_compile_options(uart_protocol_test PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
+add_test(NAME uart_protocol_test COMMAND uart_protocol_test ${CMAKE_CURRENT_SOURCE_DIR}/config.yaml)
+set_tests_properties(uart_protocol_test PROPERTIES TIMEOUT 15)

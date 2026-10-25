@@ -1,0 +1,108 @@
+#include "judge/board_controller.hpp"
+#include "judge/config.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <iomanip>
+#include <iostream>
+#include <limits>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <thread>
+
+namespace {
+std::uint32_t number(const std::string& text) {
+  if (text.empty() || text.find_first_not_of("0123456789") != std::string::npos) {
+    throw std::invalid_argument("expected a non-negative integer: " + text);
+  }
+  std::size_t consumed = 0;
+  const auto value = std::stoull(text, &consumed);
+  if (consumed != text.size() || value > std::numeric_limits<std::uint32_t>::max()) {
+    throw std::invalid_argument("integer out of range: " + text);
+  }
+  return static_cast<std::uint32_t>(value);
+}
+}  // namespace
+
+int main(int argc, char** argv) {
+  try {
+    std::string config_path = "config.yaml";
+    std::string device;
+    std::uint32_t count = 8;
+    std::uint32_t interval_ms = 2500;
+    bool dry_run = false;
+    for (int i = 1; i < argc; ++i) {
+      const std::string arg = argv[i];
+      if (arg == "--help") {
+        std::cout << "Usage: board_uart_test [options]\n"
+            << "  --config FILE       YAML path (default config.yaml)\n"
+            << "  --device PATH       override the YAML serial port\n"
+            << "  --count N           commands to send (default 8, range 1..1000)\n"
+            << "  --interval-ms N     hold time between commands (default 2500)\n"
+            << "  --dry-run           print frames without opening the serial port\n"
+            << "Sequence: red 0..3 in TL/TR/BL/BR, then blue 4..7 in TL/TR/BL/BR.\n";
+        return 0;
+      }
+      if (arg == "--dry-run") {
+        dry_run = true;
+        continue;
+      }
+      if (arg != "--config" && arg != "--device" && arg != "--count" &&
+          arg != "--interval-ms") {
+        throw std::invalid_argument("unknown option: " + arg);
+      }
+      if (++i >= argc) throw std::invalid_argument("missing value after " + arg);
+      if (arg == "--config") config_path = argv[i];
+      else if (arg == "--device") device = argv[i];
+      else if (arg == "--count") count = number(argv[i]);
+      else interval_ms = number(argv[i]);
+    }
+    if (count == 0 || count > 1000 || interval_ms > 10000) {
+      throw std::invalid_argument("count must be 1..1000 and interval-ms must be 0..10000");
+    }
+    auto config = judge::load_config(config_path);
+    if (!device.empty()) config.uart.device = device;
+    if (!dry_run && !config.uart.protocol_ready) {
+      throw std::runtime_error("hardware test requires uart.protocol_ready: 1; use --dry-run for software testing");
+    }
+    std::cout << "LED board UART test: device=" << config.uart.device
+              << " count=" << count << " interval_ms=" << interval_ms
+              << " dry_run=" << (dry_run ? "yes" : "no")
+              << " (no camera or contestant process is used)\n" << std::flush;
+    std::unique_ptr<judge::UartBoardController> controller;
+    if (!dry_run) controller = std::make_unique<judge::UartBoardController>(config.uart);
+    for (std::uint32_t i = 0; i < count; ++i) {
+      const judge::BoardState state{static_cast<int>((i / 4) % 2),
+                                   static_cast<int>(i % 10),
+                                   static_cast<int>(i % 4)};
+      const auto frame = judge::encode_board_command(config.uart, state);
+      std::cout << "[TX " << (i + 1) << '/' << count << "] color=" << state.color
+                << " digit=" << state.digit << " position=" << state.position
+                << " hex=";
+      for (const auto byte : frame) {
+        std::cout << std::hex << std::uppercase << std::setfill('0')
+                  << std::setw(2) << static_cast<unsigned int>(byte) << ' ';
+      }
+      std::cout << std::dec << '\n' << std::flush;
+      if (dry_run) continue;
+      if (!controller->apply(state, i)) {
+        std::cerr << "FAILED: board did not acknowledge command " << (i + 1)
+                  << "; test stopped\n";
+        return 1;
+      }
+      // Give the last command time to become visible before closing the port.
+      const auto hold_ms = i + 1 < count
+          ? std::max(interval_ms, config.board_response_delay_ms)
+          : config.board_response_delay_ms;
+      std::this_thread::sleep_for(std::chrono::milliseconds(hold_ms));
+    }
+    std::cout << (dry_run ? "DRY RUN complete: no serial data was sent\n"
+                         : "PASS: all commands received status-0 ACKs; the last state remains displayed\n");
+    return 0;
+  } catch (const std::exception& error) {
+    std::cerr << "board UART test failed: " << error.what() << '\n';
+    return 1;
+  }
+}

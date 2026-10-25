@@ -2,6 +2,7 @@
 
 #include <cassert>
 #include <cstdint>
+#include <iostream>
 #include <string>
 
 int main() {
@@ -32,4 +33,6 @@ int main() {
   }
 
   assert(transitions > 100);
+  std::cout << "PASS: board sequence unit test (no UART commands sent).\n"
+            << "For the connected LED board, run ./build-hik/board_uart_test from judge_program/.\n";
 }

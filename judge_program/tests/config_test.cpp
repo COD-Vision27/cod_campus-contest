@@ -18,17 +18,20 @@ int main(int argc, char** argv) {
   assert(default_config.uart.protocol_ready);
   assert(default_config.uart.device == "/dev/ttyACM0");
   assert(default_config.uart.baud_rate == 115200);
-  assert(!default_config.uart.ack_required);
+  assert(default_config.uart.ack_required);
+  assert(default_config.uart.ack_timeout_ms == 1000);
+  assert(default_config.uart.ack_success_hex ==
+         "FF 00 00 00 00 00 00 00 00 00 00 00 00 0D");
   assert(default_config.uart.color_red_hex == "00");
   assert(default_config.uart.color_blue_hex == "01");
   assert(default_config.uart.digit_values_hex.size() == 10);
   assert(default_config.uart.position_values_hex.size() == 4);
   assert(default_config.uart.digit_values_hex.front() == "30");
   assert(default_config.uart.digit_values_hex.back() == "39");
-  assert(default_config.uart.position_values_hex[0] == "01");
-  assert(default_config.uart.position_values_hex[1] == "03");
-  assert(default_config.uart.position_values_hex[2] == "02");
-  assert(default_config.uart.position_values_hex[3] == "04");
+  assert(default_config.uart.position_values_hex[0] == "01 00 01");
+  assert(default_config.uart.position_values_hex[1] == "09 00 01");
+  assert(default_config.uart.position_values_hex[2] == "01 08 01");
+  assert(default_config.uart.position_values_hex[3] == "09 08 01");
 
   const auto path = std::filesystem::temp_directory_path() /
                     ("judge_config_" + std::to_string(getpid()) + ".yaml");
