@@ -16,3 +16,9 @@ Linux：`cmake -S . -B build && cmake --build build -j`。
 Windows 必须安装海康 MVS Windows SDK；原目录的 `.so` 不能在 Windows 使用。配置 `-DHIKROBOT_MVS_LIBRARY=C:/path/MvCameraControl.lib`，运行时把 `MvCameraControl.dll` 放到 exe 目录或加入 `PATH`。必要时用 Windows SDK 的头文件替换 `sdk/include`。
 
 彩色 Bayer8 输入会返回 OpenCV `CV_8UC3`、BGR、交错存储；Mono8 返回 `CV_8UC1`。
+
+默认构造 `HikRobotCamera camera;` 会沿用 MVS 当前参数，不设置白平衡、曝光、增益、帧率或像素格式。需要临时曝光/增益时可用 `HikRobotCamera(3.0, 10.0)`；封装会先保存原值及自动模式，停止取流后恢复。传入 `-1` 表示保留该项。`read_for(image, timestamp, timeout)` 支持超时等待；示例和裁判会处理 Ctrl+C/SIGTERM，使析构清理能够执行。强制结束、进程崩溃或设备断线时不能保证恢复成功。
+
+三通道顺序固定为 `pixel[0]=B（蓝）`、`pixel[1]=G（绿）`、`pixel[2]=R（红）`。Bayer 按 SDK 报告的实际排列转换，不能只凭 OpenCV 的两字母枚举名称匹配。
+
+旧程序曾强制打开连续自动白平衡，可能留下受红蓝灯板影响的颜色比例。若 MVS 已偏绿，停止裁判后，在实际照明下将镜头对准中性白/灰目标，用 MVS 执行一次自动白平衡，完成后关闭自动白平衡并保留校准结果；有赛前配置文件时优先恢复该配置。新程序没有旧白平衡历史值，不能推断并恢复它。

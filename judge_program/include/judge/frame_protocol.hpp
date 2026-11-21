@@ -8,6 +8,7 @@ namespace judge {
 inline constexpr char kDefaultSharedMemoryName[] = "/school_vision_frame";
 inline constexpr std::uint32_t kFrameMagic = 0x4a46524d;  // "JFRM"
 inline constexpr std::uint16_t kFrameProtocolVersion = 1;
+// CV_8UC3, interleaved B,G,R bytes: channel 0=blue, 1=green, 2=red.
 inline constexpr std::uint32_t kPixelFormatBgr8 = 1;
 inline constexpr std::size_t kDefaultMaxFrameBytes = 16 * 1024 * 1024;
 

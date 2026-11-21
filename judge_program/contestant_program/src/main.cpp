@@ -9,13 +9,14 @@
 #include <thread>
 #include <vector>
 
-#include <opencv2/core.hpp>
-#include <opencv2/highgui.hpp>
+#include <opencv2/opencv.hpp>
+
 
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
 
 namespace {
 
@@ -25,10 +26,18 @@ struct Recognition {
 };
 
 Recognition recognize(const cv::Mat& bgr) {
+  // 1440 1080
+  // 图像为 CV_8UC3、BGR：通道 0=蓝 B、1=绿 G、2=红 R，每通道 0..255。
+  const cv::Vec3b pixel = bgr.at<cv::Vec3b>(bgr.rows / 2, bgr.cols / 2);
+  [[maybe_unused]] const unsigned char blue = pixel[0];
+  [[maybe_unused]] const unsigned char green = pixel[1];
+  [[maybe_unused]] const unsigned char red = pixel[2];
+
+  // 转 HSV 使用 cv::COLOR_BGR2HSV；模型需要 RGB 时使用 cv::COLOR_BGR2RGB。
   // Replace this function with the contestant's color and digit recognition.
-  // color: 0 = red, 1 = blue. Position is controlled by the judge and is not
-  // part of the contestant answer.
-  cv::imshow("contestant-preview", bgr);
+  // color: 0 = red, 1 = blue.
+  std::cout<<bgr.rows<<" "<<bgr.cols<<std::endl;
+  cv::imshow("ts",bgr);
   cv::waitKey(1);
   return {0, 0};
 }
@@ -88,6 +97,7 @@ int main(int argc, char** argv) {
     if (before != after || (after & 1U) || frame_id == last_frame_id) continue;
     last_frame_id = frame_id;
 
+    // Shared memory pixels: B0,G0,R0,B1,G1,R1,...; row stride is in bytes.
     cv::Mat image(static_cast<int>(height), static_cast<int>(width), CV_8UC3,
                   local.data(), static_cast<std::size_t>(stride));
     const Recognition result = recognize(image);

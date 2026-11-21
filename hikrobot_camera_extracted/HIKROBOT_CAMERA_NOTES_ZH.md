@@ -56,6 +56,8 @@ uchar blue = bgr[0], green = bgr[1], red = bgr[2];
 
 ## 4. 原封装设置的属性
 
+以下表格是旧版行为记录。当前版本不再强制设置白平衡或 150 FPS；曝光、增益默认 `-1` 沿用 MVS 配置，仅显式指定时临时修改，并在正常关闭前恢复原值与自动模式。读取示例和裁判处理 Ctrl+C/SIGTERM 后正常清理；强制结束或断线不保证恢复。旧版自动白平衡已留下的颜色比例需在 MVS 中恢复赛前配置或重新对中性目标校准。
+
 | 属性/接口 | 值 | 影响 |
 |---|---|---|
 | `BalanceWhiteAuto` | Continuous | 连续调 RGB 比例；颜色会随时间变化。颜色阈值算法宜调好后固定。|
@@ -82,7 +84,7 @@ uchar blue = bgr[0], green = bgr[1], red = bgr[2];
 
 1. 原实现总是打开 `pDeviceInfo[0]`；VID/PID 只用于 Linux USB reset，没有参与选相机。提取版已用 VID/PID 筛选。
 2. 它构造了 `MV_CC_PIXEL_CONVERT_PARAM`，但转换调用被注释，结构没有作用。
-3. Bayer 使用 `COLOR_Bayer??2RGB`，而 OpenCV 显示、保存和大多数下游默认 BGR，可能红蓝对调；提取版统一为 BGR。
+3. Bayer 的 SDK 首行排列名称与 OpenCV 历史两字母枚举不能直接按名称对应。当前映射为 RG→`COLOR_BayerBG2BGR`、GR→`COLOR_BayerGB2BGR`、GB→`COLOR_BayerGR2BGR`、BG→`COLOR_BayerRG2BGR`，已通过四种已知 Bayer 阵列验证输出 B/G/R 顺序。
 4. `type_map.at()` 只接收四种 Bayer8，Mono8、RGB/BGR、10/12 bit 会抛异常。提取版支持 Mono8、RGB/BGR8，并安全拒绝未知格式。
 5. 直接用 SDK 内存构造的 `cv::Mat` 是浅引用，归还缓冲后失效。原 Bayer 路径因 `cvtColor` 产生新内存而安全；任何无转换路径都必须 `clone()`。
 6. 原 `capture_stop()` 可能对未成功创建的句柄操作，状态保护不严谨。

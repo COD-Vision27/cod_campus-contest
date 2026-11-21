@@ -13,7 +13,9 @@ add_library(judge_core
     src/config.cpp
     src/scoring.cpp
     src/file_protocol.cpp
-    src/frame_publisher.cpp)
+    src/frame_publisher.cpp
+    src/video_recorder.cpp
+    src/record_preview.cpp)
 target_include_directories(judge_core PUBLIC include)
 target_link_libraries(judge_core PUBLIC ${OpenCV_LIBS} pthread rt)
 target_compile_options(judge_core PRIVATE -Wall -Wextra -Wpedantic)
@@ -60,3 +62,43 @@ target_link_libraries(uart_protocol_test PRIVATE judge_core)
 target_compile_options(uart_protocol_test PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
 add_test(NAME uart_protocol_test COMMAND uart_protocol_test ${CMAKE_CURRENT_SOURCE_DIR}/config.yaml)
 set_tests_properties(uart_protocol_test PROPERTIES TIMEOUT 15)
+
+# Real camera implementation with SDK doubles; never opens physical hardware.
+add_executable(camera_regression_test tests/camera_regression_test.cpp
+    ../hikrobot_camera_extracted/src/hikrobot_camera.cpp)
+target_include_directories(camera_regression_test PRIVATE
+    ../hikrobot_camera_extracted/include ../hikrobot_camera_extracted/sdk/include)
+target_link_libraries(camera_regression_test PRIVATE ${OpenCV_LIBS} pthread)
+target_compile_options(camera_regression_test PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
+add_test(NAME camera_regression_test COMMAND camera_regression_test)
+set_tests_properties(camera_regression_test PROPERTIES TIMEOUT 15)
+
+add_executable(video_recorder_test tests/video_recorder_test.cpp)
+target_link_libraries(video_recorder_test PRIVATE judge_core)
+target_compile_options(video_recorder_test PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
+add_test(NAME video_recorder_test COMMAND video_recorder_test)
+set_tests_properties(video_recorder_test PROPERTIES TIMEOUT 15)
+
+# Optional independent end-to-end verification; no camera, UART, or GUI.
+find_package(Python3 QUIET COMPONENTS Interpreter)
+find_program(FFPROBE_EXECUTABLE ffprobe)
+find_program(FFMPEG_EXECUTABLE ffmpeg)
+if(Python3_Interpreter_FOUND AND FFPROBE_EXECUTABLE AND FFMPEG_EXECUTABLE)
+  add_test(NAME video_recording_integration_test
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/video_recording_integration_test.py
+      $<TARGET_FILE:vision_judge> ${CMAKE_CURRENT_SOURCE_DIR}/config.yaml
+      ${FFPROBE_EXECUTABLE} ${FFMPEG_EXECUTABLE})
+  set_tests_properties(video_recording_integration_test PROPERTIES TIMEOUT 40)
+endif()
+
+# Qt is only used for optional GUI event injection tests. Production continues
+# to use OpenCV HighGUI without a new GUI framework dependency.
+find_package(Qt5 QUIET COMPONENTS Widgets Test)
+if(TARGET Qt5::Widgets AND TARGET Qt5::Test)
+  add_executable(record_preview_test tests/record_preview_test.cpp)
+  target_link_libraries(record_preview_test PRIVATE judge_core Qt5::Widgets Qt5::Test)
+  target_compile_options(record_preview_test PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
+  add_test(NAME record_preview_test COMMAND record_preview_test ${CMAKE_CURRENT_SOURCE_DIR}/config.yaml)
+  set_tests_properties(record_preview_test PROPERTIES TIMEOUT 20
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_AUTO_SCREEN_SCALE_FACTOR=0;QT_ENABLE_HIGHDPI_SCALING=0;QT_SCALE_FACTOR=1")
+endif()

@@ -17,7 +17,7 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
-
+using namespace cv;
 namespace {
 
 struct Recognition {
@@ -26,10 +26,17 @@ struct Recognition {
 };
 
 Recognition recognize(const cv::Mat& bgr) {
-  (void)bgr;
+  // 图像为 CV_8UC3、BGR：通道 0=蓝 B、1=绿 G、2=红 R，每通道 0..255。
+  const cv::Vec3b pixel = bgr.at<cv::Vec3b>(bgr.rows / 2, bgr.cols / 2);
+  [[maybe_unused]] const unsigned char blue = pixel[0];
+  [[maybe_unused]] const unsigned char green = pixel[1];
+  [[maybe_unused]] const unsigned char red = pixel[2];
+  Mat rgb = bgr.clone();
+  ctvColor(rgb,rgb,COLOR_BGR2RGB);
+  // 转 HSV 使用 cv::COLOR_BGR2HSV；模型需要 RGB 时使用 cv::COLOR_BGR2RGB。
   // Replace this function with the contestant's color and digit recognition.
   // color: 0 = red, 1 = blue.
-  cv::imshow("ts",bgr);
+  cv::imshow("ts",rgb);
   cv::waitKey(1);
   return {0, 0};
 }

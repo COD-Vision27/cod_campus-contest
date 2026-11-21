@@ -5,7 +5,7 @@
 `hikrobot_camera_extracted` 是对海康机器人 MVS SDK 的最小 C++17/OpenCV 封装。它负责：
 
 - 枚举并打开一台海康 USB 工业相机。
-- 配置白平衡、曝光、增益和相机请求帧率。
+- 默认沿用相机配置，按需临时覆盖曝光、增益，并在关闭时恢复。
 - 在独立线程中连续取流。
 - 将 Bayer8、Mono8、RGB8 或 BGR8 转换为拥有独立内存的 `cv::Mat`。
 - 只缓存最新帧，优先保证低延迟。
@@ -138,7 +138,7 @@ public:
 | 输入/输出 `image` | 成功时移入一帧拥有独立内存的 `cv::Mat` |
 | 输出 `timestamp` | 取流线程成功处理该帧时的 `steady_clock` 时间点 |
 | 阻塞性 | 如果队列中没有帧，一直等待 |
-| 超时 | 公开 API 没有超时参数 |
+| 超时 | `read()` 无限等待；`HikRobotCamera::read_for()` 可指定等待时限 |
 | 空图 | 通常只在对象退出、等待被唤醒且没有剩余帧时返回 |
 
 时间戳不是 UTC，不能转换为墙上时间；它也不是精确曝光时刻。
@@ -150,7 +150,7 @@ public:
 ```cpp
 class HikRobotCamera final : public CameraBase {
 public:
-  HikRobotCamera(double exposure_ms, double gain,
+  HikRobotCamera(double exposure_ms = -1.0, double gain = -1.0,
                  const std::string& vid_pid = {});
   ~HikRobotCamera() override;
 
@@ -159,20 +159,23 @@ public:
 
   void read(cv::Mat& image,
             std::chrono::steady_clock::time_point& timestamp) override;
+  bool read_for(cv::Mat& image,
+                std::chrono::steady_clock::time_point& timestamp,
+                std::chrono::milliseconds timeout);
 };
 ```
 
 #### 构造函数
 
 ```cpp
-HikRobotCamera(double exposure_ms, double gain,
+HikRobotCamera(double exposure_ms = -1.0, double gain = -1.0,
                const std::string& vid_pid = {});
 ```
 
 | 参数 | 单位/格式 | 行为 |
 |---|---|---|
-| `exposure_ms` | 毫秒 | 内部乘 1000 后写入 MVS `ExposureTime`（微秒） |
-| `gain` | 相机定义的浮点增益 | 关闭自动增益后写入 `Gain` |
+| `exposure_ms` | 毫秒 | 默认 `-1` 不写入；正值临时关闭自动曝光并写入 `ExposureTime`，关闭时恢复原值/自动模式 |
+| `gain` | 相机定义的浮点增益 | 默认 `-1` 不写入；非负值临时关闭自动增益并写入 `Gain`，关闭时恢复 |
 | `vid_pid` | 十六进制 `VID:PID` | 匹配 USB vendor/product ID；空字符串选第一台 |
 
 构造函数会启动守护线程，但不保证在构造返回前已打开相机。设备不存在时不会抛出“找不到相机”异常，而是继续后台重试；此时 `read()` 会阻塞。
@@ -187,7 +190,9 @@ VID/PID 格式无效时当前只向 `stderr` 打印 `Invalid vid_pid`，然后�
 2. 唤醒等待队列的线程。
 3. 等待守护线程退出。
 4. 等待取流线程退出。
-5. 依次停止取流、关闭设备并销毁 MVS handle。
+5. 停止取流，恢复本次临时修改的曝光/增益及其自动模式，关闭设备并销毁 MVS handle。
+
+白平衡、像素格式、ROI、帧率始终沿用设备现有配置。`read_for()` 超时返回 `false` 并清空 `image`，不修改输出时间戳。调用方可以据此检查退出标志。裁判及读取示例会处理 SIGINT/SIGTERM 后正常析构；SIGKILL、崩溃或物理断线无法保证恢复，恢复失败会输出 SDK 错误码。
 
 对象不可复制。当前也没有定义移动构造或移动赋值。
 
@@ -202,8 +207,8 @@ VID/PID 格式无效时当前只向 `stderr` 打印 `Invalid vid_pid`，然后�
 
 int main() {
   hikrobot_camera::HikRobotCamera camera(
-      3.0,          // exposure_ms
-      10.0,         // gain
+      -1.0,         // preserve exposure configured in MVS
+      -1.0,         // preserve gain configured in MVS
       "2bdf:0001"  // USB VID:PID; use "" for the first camera
   );
 
@@ -234,15 +239,15 @@ int main() {
 
 | MVS `enPixelType` | 转换 | 输出 `cv::Mat` |
 |---|---|---|
-| `PixelType_Gvsp_BayerGR8` | `COLOR_BayerGR2BGR` | `CV_8UC3`, BGR |
-| `PixelType_Gvsp_BayerRG8` | `COLOR_BayerRG2BGR` | `CV_8UC3`, BGR |
-| `PixelType_Gvsp_BayerGB8` | `COLOR_BayerGB2BGR` | `CV_8UC3`, BGR |
-| `PixelType_Gvsp_BayerBG8` | `COLOR_BayerBG2BGR` | `CV_8UC3`, BGR |
+| `PixelType_Gvsp_BayerGR8`（GRBG） | `COLOR_BayerGB2BGR` | `CV_8UC3`, BGR |
+| `PixelType_Gvsp_BayerRG8`（RGGB） | `COLOR_BayerBG2BGR` | `CV_8UC3`, BGR |
+| `PixelType_Gvsp_BayerGB8`（GBRG） | `COLOR_BayerGR2BGR` | `CV_8UC3`, BGR |
+| `PixelType_Gvsp_BayerBG8`（BGGR） | `COLOR_BayerRG2BGR` | `CV_8UC3`, BGR |
 | `PixelType_Gvsp_Mono8` | `clone()` | `CV_8UC1` |
 | `PixelType_Gvsp_BGR8_Packed` | `clone()` | `CV_8UC3`, BGR |
 | `PixelType_Gvsp_RGB8_Packed` | `COLOR_RGB2BGR` | `CV_8UC3`, BGR |
 
-10/12/16 bit Bayer、packed Bayer、YUV 和其他未列出格式会被安全丢弃。`convert_frame()` 返回 `false`，该原始帧不会进入队列。如果相机始终输出不支持格式，公开 `read()` 会一直等待。
+OpenCV 历史两字母别名与 SDK 的首行排列命名不同，上表已通过四种已知 Bayer 像素阵列测试。10/12/16 bit Bayer、packed Bayer、YUV 和其他未列出格式会被安全丢弃。`convert_frame_to_mat()` 返回 `false`，该原始帧不会进入队列。如果相机始终输出不支持格式，`read()` 会一直等待，可用 `read_for()` 限时等候。
 
 ### 7.2 内存所有权
 
@@ -331,33 +336,29 @@ const auto red = pixel[2];
 2. 按 VID/PID 选择设备，或选第一台。
 3. `MV_CC_CreateHandle`
 4. `MV_CC_OpenDevice`
-5. `BalanceWhiteAuto = Continuous`
-6. `ExposureAuto = Off`
-7. `GainAuto = Off`
-8. `ExposureTime = exposure_ms * 1000`
-9. `Gain = gain`
-10. `MV_CC_SetFrameRate(handle, 150)`
-11. `MV_CC_StartGrabbing`
-12. 启动取流线程
+5. 仅对显式曝光/增益参数，读取并保存当前值和自动模式，检查范围，再临时设为手动并写入新值。
+6. `MV_CC_StartGrabbing`
+7. 启动取流线程。
+8. 停止取流后恢复已保存参数和自动模式，再关闭设备。
 
 需要特别注意：
 
-- 150 FPS 是当前封装内的硬编码请求值，不等于实际帧率。曝光、ROI、USB 带宽、相机型号和 `AcquisitionFrameRateEnable` 都可能限制实际帧率。
-- 裁判程序在上层按 30 FPS 发布，与相机请求 150 FPS 是两个不同层次。
-- `set_float()` 和 `set_enum()` 当前忽略 MVS 返回码，也没有回读实际值。不支持的节点、越界参数或未启用的帧率节点可能静默失败。
-- 连续自动白平衡会随画面改变色彩增益。如果选手使用固定颜色阈值，正式比赛前应评估是否需要改成固定白平衡。
+- 不再写入连续自动白平衡，不再强制请求 150 FPS，也不改像素格式或 ROI。裁判上层按 30 FPS 发布，实际相机帧率由 MVS 配置决定。
+- `set_float()` 和 `set_enum()` 检查返回码，失败会终止本次启动，由守护线程清理并恢复已修改参数后重试。
+- 旧版连续白平衡可能留下色偏。没有历史快照时无法自动恢复；在 MVS 中恢复赛前配置，或对中性白/灰目标执行一次白平衡并在完成后关闭自动白平衡。
 
 ## 11. 内部函数说明
 
-以下函数是 `HikRobotCamera` 的 private 实现，不是稳定公开 API：
+以下是内部生命周期函数及可单独测试的转换函数：
 
 | 函数 | 职责 | 失败行为 |
 |---|---|---|
 | `capture_start()` | 枚举、选择、打开、设参、开始取流 | 任一关键 SDK 步骤失败则返回，由守护线程清理后重试 |
-| `capture_stop()` | 停止取流线程，关闭并销毁 handle | 当前忽略 Stop/Close/Destroy 返回码 |
-| `convert_frame()` | 把 SDK buffer 转为独立 `cv::Mat` | 不支持的像素格式返回 `false` |
-| `set_float(name,value)` | 包装 `MV_CC_SetFloatValue` | handle 为空时不操作，SDK 错误被忽略 |
-| `set_enum(name,value)` | 包装 `MV_CC_SetEnumValue` | handle 为空时不操作，SDK 错误被忽略 |
+| `capture_stop()` | 停止取流、恢复临时参数、关闭并销毁 handle | 参数恢复失败输出错误；Stop/Close/Destroy 返回码未对外暴露 |
+| `convert_frame_to_mat()` | 独立转换函数，把 SDK buffer 转为拥有内存的 `cv::Mat` | 不支持格式返回 `false` |
+| `apply_overrides()` | 保存并设置显式曝光/增益 | 快照失败、越界、SDK 写入失败会抛出异常 |
+| `restore_settings()` | 按逆序恢复值与自动模式 | 尝试恢复每项，失败输出 SDK 错误码 |
+| `set_float(name,value)` / `set_enum(name,value)` | 设置指定节点并检查返回码 | 失败抛出异常 |
 
 修改这些函数时必须保持 `GetImageBuffer` / `FreeImageBuffer` 成对，并确保进入队列的图像不再引用 SDK buffer。
 
@@ -368,12 +369,12 @@ const auto red = pixel[2];
 - VID/PID 解析错误会写到 `stderr`。
 - SDK 枚举、打开、设参、取流错误没有对外错误码或回调。
 - 无相机、断线和不支持像素格式都可能在上层表现为 `read()` 长时间阻塞。
-- 参数设置返回码被忽略，上层无法确认曝光/增益是否真正生效。
+- 参数快照、范围检查和写入失败会输出错误；设备断线后的恢复可能失败，需检查恢复日志。
 
 如果将本封装用于正式赛事或长时间运行，建议后续扩展：
 
 1. 为所有 MVS 调用记录函数名、错误码和可读错误。
-2. 提供 `read_for(timeout)` 或可中断读取接口。
+2. 需要可中断等待时使用已有的 `read_for(image,timestamp,timeout)`。
 3. 提供 `Disconnected / Connecting / Streaming / Error` 状态查询。
 4. 在连接成功后回读曝光、增益、帧率和像素格式。
 5. 暴露帧号、设备时间戳、丢帧数和重连次数。
@@ -381,7 +382,7 @@ const auto red = pixel[2];
 
 ## 13. 扩展像素格式
 
-在 `convert_frame()` 中扩展时：
+在 `convert_frame_to_mat()` 中扩展时：
 
 1. 先根据 `enPixelType` 确定每像素位数、packed 规则和行布局。
 2. 优先使用 MVS 的官方像素转换 API 或经验证的 OpenCV 转换。
@@ -401,7 +402,7 @@ const auto red = pixel[2];
 4. 彩色相机输出为 `CV_8UC3`，Mono8 为 `CV_8UC1`。
 5. 拍摄红蓝物体，确认 BGR 通道没有颠倒。
 6. 检查曝光与增益是否生效，画面亮度与拖影是否可接受。
-7. 统计实际帧间隔，不根据 `MV_CC_SetFrameRate(150)` 假设实际帧率。
+7. 统计实际帧间隔，并确认默认运行前后 MVS 参数未变；显式曝光/增益在正常退出后恢复。
 8. 处理线程故意慢于相机，确认最新帧策略符合业务需求。
 9. 运行中拔插 USB，确认能自动重连并恢复输出。
 10. 长时间运行检查 CPU、内存、USB 带宽和温度。

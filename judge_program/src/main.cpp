@@ -4,14 +4,18 @@
 #include "judge/frame_protocol.hpp"
 #include "judge/frame_publisher.hpp"
 #include "judge/scoring.hpp"
+#include "judge/video_recorder.hpp"
+#include "judge/record_preview.hpp"
 
 #include <chrono>
+#include <csignal>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <limits>
 #include <memory>
@@ -30,17 +34,21 @@
 
 namespace {
 using Clock = std::chrono::steady_clock;
+volatile std::sig_atomic_t stop_requested = 0;
+void request_stop(int) { stop_requested = 1; }
 
 struct Options {
   std::string config_path = "config.yaml";
   std::string source = "synthetic";
   std::string video_path;
+  std::string record_video_path;
+  std::string record_preview_dir;
   std::string board_controller = "console";
   std::string runtime_dir = "runtime";
   std::string shm_name = judge::kDefaultSharedMemoryName;
   std::string vid_pid;
-  double exposure_ms = 3.0;
-  double gain = 10.0;
+  double exposure_ms = -1.0;
+  double gain = -1.0;
   std::uint64_t max_frames = 0;
   int fps = 30;
   int prediction_timeout_ms = 500;
@@ -72,6 +80,18 @@ Options parse_options(int argc, char** argv) {
       options.source_overridden = true;
     }
     else if (arg == "--video") options.video_path = next_value(i, argc, argv);
+    else if (arg == "--record-video") {
+      options.record_video_path = next_value(i, argc, argv);
+      if (options.record_video_path.empty()) {
+        throw std::invalid_argument("--record-video path must not be empty");
+      }
+    }
+    else if (arg == "--record-preview") {
+      options.record_preview_dir = next_value(i, argc, argv);
+      if (options.record_preview_dir.empty()) {
+        throw std::invalid_argument("--record-preview directory must not be empty");
+      }
+    }
     else if (arg == "--board-controller") {
       options.board_controller = next_value(i, argc, argv);
       options.board_controller_overridden = true;
@@ -107,6 +127,8 @@ Options parse_options(int argc, char** argv) {
           << "  --config FILE                YAML configuration (default config.yaml)\n"
           << "  --source synthetic|video|hikrobot (default: auto from UART readiness)\n"
           << "  --video FILE                 video source path\n"
+          << "  --record-video PATH.avi      optional MJPG/30fps recording; never overwrite\n"
+          << "  --record-preview DIR         preview with Start/R, Stop/S and Esc controls\n"
           << "  --board-controller uart|console override configured board adapter\n"
           << "  --state-min-frames N         override configured minimum duration\n"
           << "  --state-max-frames N         override configured maximum duration\n"
@@ -118,7 +140,7 @@ Options parse_options(int argc, char** argv) {
           << "  --max-frames N               0 means until source ends\n"
           << "  --prediction-timeout-ms N    answer deadline per frame\n"
           << "  --vid-pid HEX:HEX            optional HikRobot selector\n"
-          << "  --exposure-ms N --gain N     HikRobot settings\n"
+          << "  --exposure-ms N --gain N     temporary overrides; omitted/-1 preserves camera settings\n"
           << "  --no-realtime                do not pace synthetic/video input\n";
       std::exit(0);
     } else {
@@ -138,6 +160,9 @@ std::uint32_t seconds_to_frames(double seconds, int fps) {
 }
 
 void apply_config(Options& options, const judge::JudgeConfig& config) {
+  if (!options.record_video_path.empty() && !options.record_preview_dir.empty()) {
+    throw std::invalid_argument("--record-preview and --record-video are mutually exclusive");
+  }
   if (!options.board_controller_overridden) {
     options.board_controller = config.board_controller;
   }
@@ -169,6 +194,11 @@ void apply_config(Options& options, const judge::JudgeConfig& config) {
   }
   if (options.prediction_timeout_ms < 0) {
     throw std::invalid_argument("prediction timeout must be non-negative");
+  }
+  if (!std::isfinite(options.exposure_ms) || !std::isfinite(options.gain) ||
+      (options.exposure_ms != -1.0 && options.exposure_ms <= 0.0) ||
+      (options.gain != -1.0 && options.gain < 0.0)) {
+    throw std::invalid_argument("exposure must be positive or -1; gain must be non-negative or -1");
   }
   if (options.source == "video" && options.video_path.empty()) {
     throw std::invalid_argument("--video is required for video source");
@@ -246,27 +276,36 @@ class VideoSource final : public ImageSource {
 #ifdef ENABLE_HIKROBOT
 class HikRobotSource final : public ImageSource {
  public:
-  HikRobotSource(double exposure_ms, double gain, const std::string& vid_pid)
-      : camera_(exposure_ms, gain, vid_pid) {}
+  HikRobotSource(double exposure_ms, double gain, const std::string& vid_pid,
+                 std::function<bool()> idle)
+      : camera_(exposure_ms, gain, vid_pid), idle_(std::move(idle)) {}
   bool read(const judge::BoardState&, cv::Mat& image,
             Clock::time_point& timestamp) override {
-    camera_.read(image, timestamp);
-    if (image.empty()) return false;
+    // Timed waits allow SIGINT/SIGTERM to unwind and restore camera settings,
+    // even when no frame arrives (device missing, triggered mode, or disconnect).
+    while (!stop_requested) {
+      if (camera_.read_for(image, timestamp, std::chrono::milliseconds(100))) break;
+      if (idle_ && !idle_()) return false;
+    }
+    if (stop_requested || image.empty()) return false;
     if (image.channels() == 1) cv::cvtColor(image, image, cv::COLOR_GRAY2BGR);
     return true;
   }
 
  private:
   hikrobot_camera::HikRobotCamera camera_;
+  std::function<bool()> idle_;
 };
 #endif
 
-std::unique_ptr<ImageSource> make_source(const Options& options) {
+std::unique_ptr<ImageSource> make_source(const Options& options,
+                                        const std::function<bool()>& idle) {
+  (void)idle;  // Used by the HikRobot build while waiting for a frame.
   if (options.source == "synthetic") return std::make_unique<SyntheticSource>();
   if (options.source == "video") return std::make_unique<VideoSource>(options.video_path);
 #ifdef ENABLE_HIKROBOT
   if (options.source == "hikrobot") {
-    return std::make_unique<HikRobotSource>(options.exposure_ms, options.gain, options.vid_pid);
+    return std::make_unique<HikRobotSource>(options.exposure_ms, options.gain, options.vid_pid, idle);
   }
 #else
   if (options.source == "hikrobot") {
@@ -390,8 +429,18 @@ int main(int argc, char** argv) {
     Options options = parse_options(argc, argv);
     const judge::JudgeConfig config = judge::load_config(options.config_path);
     apply_config(options, config);
+    std::signal(SIGINT, request_stop);
+    std::signal(SIGTERM, request_stop);
+    std::unique_ptr<judge::VideoRecorder> recorder;
+    if (!options.record_video_path.empty()) {
+      recorder = std::make_unique<judge::VideoRecorder>(options.record_video_path, options.fps);
+    }
+    std::unique_ptr<judge::RecordPreview> preview;
+    if (!options.record_preview_dir.empty()) {
+      preview = std::make_unique<judge::RecordPreview>(options.record_preview_dir, options.fps);
+    }
     const std::uint32_t seed = options.seed.value_or(std::random_device{}());
-    auto source = make_source(options);
+    auto source = make_source(options, [&preview] { return !preview || preview->poll(); });
     std::unique_ptr<judge::BoardController> board_controller;
     if (options.board_controller == "uart") {
       board_controller = std::make_unique<judge::UartBoardController>(config.uart);
@@ -426,7 +475,8 @@ int main(int argc, char** argv) {
     auto next_frame_time = Clock::now();
     std::uint64_t frame_id = 0;
 
-    while (options.max_frames == 0 || frame_id < options.max_frames) {
+    while (!stop_requested && (options.max_frames == 0 || frame_id < options.max_frames)) {
+      if (preview && !preview->poll()) break;
       const bool state_changed = board_sequence.update(frame_id);
       Clock::time_point command_ready_at{};
       if (state_changed) {
@@ -442,7 +492,19 @@ int main(int argc, char** argv) {
         if (options.realtime) {
           next_frame_time = std::max(next_frame_time, command_ready_at);
         }
-        std::this_thread::sleep_until(command_ready_at);
+        if (preview) {
+          bool preview_open = true;
+          while (!stop_requested && preview_open && Clock::now() < command_ready_at) {
+            preview_open = preview->poll();
+            if (preview_open) {
+              std::this_thread::sleep_until(std::min(command_ready_at,
+                  Clock::now() + std::chrono::milliseconds(10)));
+            }
+          }
+          if (stop_requested || !preview_open) break;
+        } else {
+          std::this_thread::sleep_until(command_ready_at);
+        }
       }
       cv::Mat image;
       Clock::time_point timestamp;
@@ -454,12 +516,16 @@ int main(int argc, char** argv) {
       } while (state_changed && timestamp < command_ready_at);
       if (image.empty()) break;
       runtime.publish(frame_id++, timestamp, image, board_sequence.current());
+      if (recorder) recorder->write(image);
+      if (preview) preview->write(image, frame_id - 1);
       if (options.realtime) {
         next_frame_time += interval;
         std::this_thread::sleep_until(next_frame_time);
       }
     }
     runtime.drain();
+    if (recorder) recorder->finish();
+    if (preview) preview->finish();
     std::cout << "finished frames=" << frame_id << " points=" << runtime.scorer().points()
               << " door_credits=" << runtime.scorer().door_credits()
               << " malformed_predictions=" << runtime.malformed_lines()

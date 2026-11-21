@@ -158,6 +158,17 @@ SharedFrameHeader（64 bytes）
 BGR 像素数据（data_size bytes）
 ```
 
+图像是 `CV_8UC3`，每通道为 0..255 的无符号字节，交错排列 `B0,G0,R0,B1,G1,R1,...`。通道顺序：
+
+```cpp
+const cv::Vec3b pixel = image.at<cv::Vec3b>(y, x);
+const unsigned char blue  = pixel[0];  // 通道 0：蓝 B
+const unsigned char green = pixel[1];  // 通道 1：绿 G
+const unsigned char red   = pixel[2];  // 通道 2：红 R
+```
+
+转 HSV 时使用 `cv::COLOR_BGR2HSV`。识别模型要求 RGB 时才用 `cv::COLOR_BGR2RGB` 转换。这里的图像通道顺序与答案中的颜色编码 `0=红/1=蓝` 是两个独立概念。
+
 必须检查：
 
 - `magic == 0x4a46524d`
@@ -220,9 +231,7 @@ JUDGE_BIN="$PWD/build-hik/vision_judge" \
 ./scripts/run_match.sh \
   /absolute/path/to/contestant_program \
   --source hikrobot \
-  --vid-pid 2bdf:0001 \
-  --exposure-ms 3.0 \
-  --gain 10.0
+  --vid-pid 2bdf:0001
 ```
 
 当 `config.yaml` 中 `uart.protocol_ready: 1` 且 `build-hik/vision_judge` 已构建时，可简化为：

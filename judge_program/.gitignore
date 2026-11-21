@@ -1,4 +1,5 @@
 /build*/
 /contestant_program/build/
 /runtime*/
+/recordings/
 *.log

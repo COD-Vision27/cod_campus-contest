@@ -10,7 +10,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(JUDGE_PROGRAM_DIR "${CMAKE_CURRENT_LIST_DIR}/.." CACHE PATH
     "Path to judge_program, used for the shared-memory protocol header")
 
-find_package(OpenCV REQUIRED COMPONENTS core highgui)
+find_package(OpenCV REQUIRED)
 
 add_executable(contestant_example src/main.cpp)
 target_include_directories(contestant_example PRIVATE

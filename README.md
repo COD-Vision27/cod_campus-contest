@@ -10,6 +10,7 @@
 ## 从哪里开始
 
 - 部署、运行裁判：[judge_program/README.md](judge_program/README.md)
+- 相机预览与手动录像：裁判追加 `--record-preview 已有目录`，点击 Start/Stop 或按 R/S，详见 [调试录像说明](judge_program/README.md#71-保存相机画面可选调试录像)；原 `--record-video 新文件.avi` 自动录像方式仍保留
 - 编写或接入选手程序：[选手程序接入指南](judge_program/docs/CONTESTANT_INTEGRATION_ZH.md)
 - 查看完整规则、运行流程和排障：[裁判程序使用与开发说明](裁判程序使用说明.md)
 - 修改海康相机封装：[HikRobot Camera 封装开发文档](hikrobot_camera_extracted/DEVELOPMENT_ZH.md)
@@ -55,3 +56,11 @@ ctest --test-dir build --output-on-failure
 未显式传入 `--source` 时，`uart.protocol_ready: 1` 会使用海康相机，`uart.protocol_ready: 0` 会自动使用无串口的 `console + synthetic` 软件联调模式。现场应检查启动日志中的 `image_source=`。
 
 选手程序不再绑定裁判主 CMake。进入 `judge_program/contestant_program/` 后，可使用模板的 CMake，也可替换成选手自己的工程和依赖；构建完成后把实际可执行文件路径传给 `scripts/run_match.sh`。
+
+## 移动项目目录后
+
+当前项目位于 `/home/kendas/桌面/2027RM/peixun`。终端应重新进入新目录，编辑器应打开 `peixun/` 文件夹；VS Code 的相机工程配置使用 `${workspaceFolder}`，不依赖用户名或上级目录。若直接打开 `judge_program/`，可直接使用其 `CMakeLists.txt` 配置裁判工程。上级目录名对应 2027 备战赛季，不改变本项目独立的校赛规则。
+
+CMake 构建目录不能随源码移动后直接复用。再次移动项目时，应先把 `judge_program/build/`、`judge_program/build-hik/` 和 `judge_program/contestant_program/build/` 移到备份位置，再按各自 README 重新配置和编译；不要替换缓存中的路径，也不要用旧路径软链接掩盖问题。启动脚本从自身位置推导裁判目录，但调用时传入的选手程序相对路径仍以当前终端目录为准。
+
+本次迁移的备份位置、验证结果与未处理事项见 [PATH_MIGRATION_REPORT.md](PATH_MIGRATION_REPORT.md)。`2024-algorithm-group-training/` 仅作历史参考，其旧构建缓存不作为当前工程使用；统一赛事资料位于同级的 `../历史规则参考/`，本次未修改比赛规则。

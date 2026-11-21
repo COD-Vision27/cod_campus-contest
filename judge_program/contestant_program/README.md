@@ -29,6 +29,8 @@ frame_id,color,digit
 
 颜色只能是整数 `0`（红色）或 `1`（蓝色），数字为 `0..9`。灯板位置由裁判控制，选手不需要输出位置。
 
+输入图像为 `CV_8UC3`，通道按 **B、G、R** 排列：`pixel[0]` 是蓝色、`pixel[1]` 是绿色、`pixel[2]` 是红色，各通道范围 0..255。`src/main.cpp` 中已给出中心像素的取值示例。转 HSV 使用 `cv::COLOR_BGR2HSV`；模型要求 RGB 时才使用 `cv::COLOR_BGR2RGB`。通道编号与答案颜色编码（0 红/1 蓝）无关。
+
 共享内存协议定义在 `../include/judge/frame_protocol.hpp`。如果选手把工程复制到其他位置，应将该头文件复制到自己的工程，或在自己的 `CMakeLists.txt` 中设置：
 
 ```bash
