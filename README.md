@@ -11,10 +11,11 @@
 
 - 部署、运行裁判：[judge_program/README.md](judge_program/README.md)
 - 相机预览与手动录像：裁判追加 `--record-preview 已有目录`，点击 Start/Stop 或按 R/S，详见 [调试录像说明](judge_program/README.md#71-保存相机画面可选调试录像)；原 `--record-video 新文件.avi` 自动录像方式仍保留
+- 整板移动与变字号：加 `--dynamic-board` 可做无硬件点阵预览，或联动海康相机与串口灯板。[动态模式说明](judge_program/README.md#72-整板移动与变字号)
 - 编写或接入选手程序：[选手程序接入指南](judge_program/docs/CONTESTANT_INTEGRATION_ZH.md)
 - 查看完整规则、运行流程和排障：[裁判程序使用与开发说明](裁判程序使用说明.md)
 - 修改海康相机封装：[HikRobot Camera 封装开发文档](hikrobot_camera_extracted/DEVELOPMENT_ZH.md)
-- 最新灯板串口协议：[readme.md](readme.md)（小写文件名，14 字节命令与必读应答；`SERIAL_PROTOCOL.md` 为旧版）
+- 最新灯板串口协议：[readme.md](readme.md)（小写文件名，776 字节逐灯 RGB 帧、9 字节应答）
 
 ## 项目结构
 

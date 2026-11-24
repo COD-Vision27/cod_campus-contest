@@ -20,18 +20,13 @@ int main(int argc, char** argv) {
   assert(default_config.uart.baud_rate == 115200);
   assert(default_config.uart.ack_required);
   assert(default_config.uart.ack_timeout_ms == 1000);
-  assert(default_config.uart.ack_success_hex ==
-         "FF 00 00 00 00 00 00 00 00 00 00 00 00 0D");
-  assert(default_config.uart.color_red_hex == "00");
-  assert(default_config.uart.color_blue_hex == "01");
-  assert(default_config.uart.digit_values_hex.size() == 10);
-  assert(default_config.uart.position_values_hex.size() == 4);
-  assert(default_config.uart.digit_values_hex.front() == "30");
-  assert(default_config.uart.digit_values_hex.back() == "39");
-  assert(default_config.uart.position_values_hex[0] == "01 00 01");
-  assert(default_config.uart.position_values_hex[1] == "09 00 01");
-  assert(default_config.uart.position_values_hex[2] == "01 08 01");
-  assert(default_config.uart.position_values_hex[3] == "09 08 01");
+  assert(default_config.uart.panel.brightness == 64);
+  assert(default_config.door.enabled);
+  assert(default_config.door.open_angle_tenths == 900);
+  assert(default_config.door.close_angle_tenths == 0);
+  assert(default_config.door.hold_ms == 15000);
+  assert((default_config.uart.panel.x == std::array<std::uint32_t, 4>{1, 9, 1, 9}));
+  assert((default_config.uart.panel.y == std::array<std::uint32_t, 4>{0, 0, 8, 8}));
 
   const auto path = std::filesystem::temp_directory_path() /
                     ("judge_config_" + std::to_string(getpid()) + ".yaml");
@@ -54,16 +49,11 @@ uart:
   write_timeout_ms: 0
   retry_count: 0
   protocol:
-    byte_order: ""
-    board_command_hex_template: ""
-    color_red_hex: ""
-    color_blue_hex: ""
-    digit_values_hex: ["", "", "", "", "", "", "", "", "", ""]
-    position_values_hex: ["", "", "", ""]
-    checksum: ""
-  ack: { required: 0, success_hex: "", timeout_ms: 0 }
-  door: { open_command_hex: "" }
-  notes: "pending"
+    format: "rgb16x16-v1"
+  panel:
+    brightness: 32
+    positions: [[2, 1], [8, 1], [2, 9], [8, 9]]
+  ack: { required: 0, timeout_ms: 0 }
 )yaml";
   }
 
@@ -74,9 +64,10 @@ uart:
   assert(config.board_controller == "console");
   assert(config.board_response_delay_ms == 0);
   assert(!config.uart.protocol_ready);
-  assert(config.uart.digit_values_hex.size() == 10);
-  assert(config.uart.position_values_hex.size() == 4);
-  assert(config.uart.notes == "pending");
+  assert(!config.door.enabled);
+  assert(config.uart.panel.brightness == 32);
+  assert(config.uart.panel.x[0] == 2);
+  assert(config.uart.panel.y[3] == 9);
 
   std::filesystem::remove(path);
 }

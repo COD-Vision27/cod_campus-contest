@@ -14,7 +14,7 @@ board:
   # Increase this value if the physical panel visibly changes slowly.
   response_delay_ms: 200
 
-# Current 14-byte protocol: ../readme.md. SERIAL_PROTOCOL.md is the legacy version.
+# Current 16x16 RGB pixel protocol: ../readme.md.
 # Without a --source override, protocol_ready=1 selects the HikRobot camera;
 # protocol_ready=0 selects console + synthetic mode and does not open the UART.
 uart:
@@ -30,27 +30,21 @@ uart:
   retry_count: 0
 
   protocol:
-    byte_order: "little-endian (unused; breathing disabled)"
-    # 14-byte frame: FF, enable, digit ASCII, X, Y, SIZE, color, fixed mode,
-    # brightness 0x40, zeroed breathing fields, 0D.
-    board_command_hex_template: "FF 01 {digit} {position} {color} 00 40 00 00 00 00 0D"
-    color_red_hex: "00"
-    color_blue_hex: "01"
-    # ASCII '0'..'9'; indices are the displayed digit values.
-    digit_values_hex: ["30", "31", "32", "33", "34", "35", "36", "37", "38", "39"]
-    # Each entry expands to THREE bytes: X Y SIZE (hexadecimal).
-    # BoardState order 0=TL, 1=TR, 2=BL, 3=BR; SIZE=1 means a 5x7 glyph.
-    position_values_hex: ["01 00 01", "09 00 01", "01 08 01", "09 08 01"]
-    checksum: "none (fixed 0D frame terminator)"
+    format: "rgb16x16-v1"
+
+  panel:
+    brightness: 64
+    # 5x7 glyph top-left [x, y], in TL, TR, BL, BR order.
+    positions: [[1, 0], [9, 0], [1, 8], [9, 8]]
 
   ack:
-    # The new firmware requires every 14-byte reply to be read.
+    # The firmware requires every 9-byte reply to be read.
     required: 1
-    success_hex: "FF 00 00 00 00 00 00 00 00 00 00 00 00 0D"
     timeout_ms: 1000
 
-  door:
-    # The LED board protocol does not define a door command.
-    open_command_hex: ""
-
-  notes: "Based on ../readme.md: 14-byte command and mandatory 14-byte ACK; X/Y/SIZE quadrant mapping, size 1 (5x7), fixed brightness 0x40, no breathing. New firmware requires hardware verification. Door control is not defined."
+# Servo frames share the board UART. Angles are in tenths of a degree.
+door:
+  enabled: 1
+  open_angle_tenths: 900
+  close_angle_tenths: 0
+  hold_ms: 15000

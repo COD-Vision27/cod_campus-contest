@@ -1,10 +1,27 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <string>
-#include <vector>
 
 namespace judge {
+
+struct PanelConfig {
+  static constexpr int side = 16;
+  static constexpr int glyph_width = 5;
+  static constexpr int glyph_height = 7;
+  std::uint32_t brightness = 64;
+  // Glyph origins (x, y) in TL, TR, BL, BR order.
+  std::array<std::uint32_t, 4> x{1, 9, 1, 9};
+  std::array<std::uint32_t, 4> y{0, 0, 8, 8};
+
+  bool fits_quadrant(int position) const {
+    const std::uint32_t left = (position % 2) * (side / 2);
+    const std::uint32_t top = (position / 2) * (side / 2);
+    return x[position] >= left && x[position] <= left + side / 2 - glyph_width &&
+           y[position] >= top && y[position] <= top + side / 2 - glyph_height;
+  }
+};
 
 struct UartConfig {
   bool protocol_ready = false;
@@ -17,20 +34,16 @@ struct UartConfig {
   std::uint32_t write_timeout_ms = 0;
   std::uint32_t retry_count = 0;
 
-  std::string byte_order;
-  std::string board_command_hex_template;
-  std::string color_red_hex;
-  std::string color_blue_hex;
-  std::vector<std::string> digit_values_hex;
-  // TL, TR, BL, BR; each value contains the three hex bytes X Y SIZE.
-  std::vector<std::string> position_values_hex;
-  std::string checksum;
-
+  PanelConfig panel;
   bool ack_required = false;
-  std::string ack_success_hex;
   std::uint32_t ack_timeout_ms = 0;
-  std::string door_open_command_hex;
-  std::string notes;
+};
+
+struct DoorConfig {
+  bool enabled = false;
+  std::uint32_t open_angle_tenths = 900;
+  std::uint32_t close_angle_tenths = 0;
+  std::uint32_t hold_ms = 15000;
 };
 
 struct JudgeConfig {
@@ -41,6 +54,7 @@ struct JudgeConfig {
   // Time for the physical board to refresh after a successful command write.
   std::uint32_t board_response_delay_ms = 200;
   UartConfig uart;
+  DoorConfig door;
 };
 
 JudgeConfig load_config(const std::string& path);

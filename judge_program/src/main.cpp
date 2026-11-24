@@ -62,6 +62,7 @@ struct Options {
   bool state_min_frames_overridden = false;
   bool state_max_frames_overridden = false;
   bool board_response_delay_overridden = false;
+  bool dynamic_board = false;
   bool realtime = true;
 };
 
@@ -120,6 +121,7 @@ Options parse_options(int argc, char** argv) {
       options.board_response_delay_ms = std::stoul(next_value(i, argc, argv));
       options.board_response_delay_overridden = true;
     }
+    else if (arg == "--dynamic-board") options.dynamic_board = true;
     else if (arg == "--no-realtime") options.realtime = false;
     else if (arg == "--help") {
       std::cout
@@ -130,6 +132,7 @@ Options parse_options(int argc, char** argv) {
           << "  --record-video PATH.avi      optional MJPG/30fps recording; never overwrite\n"
           << "  --record-preview DIR         preview with Start/R, Stop/S and Esc controls\n"
           << "  --board-controller uart|console override configured board adapter\n"
+          << "  --dynamic-board              move and resize digits across the full LED panel\n"
           << "  --state-min-frames N         override configured minimum duration\n"
           << "  --state-max-frames N         override configured maximum duration\n"
           << "  --board-response-delay-ms N wait after a board command\n"
@@ -212,6 +215,9 @@ void apply_config(Options& options, const judge::JudgeConfig& config) {
         "board.controller is uart but uart.protocol_ready is false in " +
         options.config_path);
   }
+  if (options.dynamic_board && options.board_controller == "uart" && !options.realtime) {
+    throw std::invalid_argument("--dynamic-board with UART requires real-time pacing");
+  }
   if (options.board_controller != "console") {
     if (options.board_controller != "uart") {
       throw std::invalid_argument("unsupported board controller: " + options.board_controller);
@@ -222,14 +228,35 @@ void apply_config(Options& options, const judge::JudgeConfig& config) {
 class ImageSource {
  public:
   virtual ~ImageSource() = default;
-  virtual bool read(const judge::BoardState& state, cv::Mat& image,
+  virtual bool read(const judge::BoardState& state, const judge::PanelPixels& pixels,
+                    cv::Mat& image,
                     Clock::time_point& timestamp) = 0;
 };
 
 class SyntheticSource final : public ImageSource {
  public:
-  bool read(const judge::BoardState& state, cv::Mat& image,
+  explicit SyntheticSource(bool dynamic_board) : dynamic_board_(dynamic_board) {}
+
+  bool read(const judge::BoardState& state, const judge::PanelPixels& pixels, cv::Mat& image,
             Clock::time_point& timestamp) override {
+    if (dynamic_board_) {
+      constexpr int pitch = 25;
+      constexpr int side = judge::PanelConfig::side;
+      image = cv::Mat::zeros(480, 640, CV_8UC3);
+      for (int row = 0; row < side; ++row) {
+        for (int col = 0; col < side; ++col) {
+          const int offset = (row * side + col) * 3;
+          const auto r = pixels[offset], g = pixels[offset + 1], b = pixels[offset + 2];
+          if (!(r || g || b)) continue;
+          // Simulate visible LED light on black while preserving RGB channel order
+          // and relative brightness. The byte values on the wire are unchanged.
+          cv::circle(image, {120 + col * pitch + pitch / 2, 40 + row * pitch + pitch / 2},
+                     6, cv::Scalar(b, g, r) * 3, cv::FILLED, cv::LINE_AA);
+        }
+      }
+      timestamp = Clock::now();
+      return true;
+    }
     image = cv::Mat(480, 640, CV_8UC3, cv::Scalar(28, 28, 28));
     const cv::Rect board(120, 40, 400, 400);
     const cv::Scalar board_color =
@@ -253,6 +280,9 @@ class SyntheticSource final : public ImageSource {
     timestamp = Clock::now();
     return true;
   }
+
+ private:
+  bool dynamic_board_;
 };
 
 class VideoSource final : public ImageSource {
@@ -260,7 +290,7 @@ class VideoSource final : public ImageSource {
   explicit VideoSource(const std::string& path) : capture_(path) {
     if (!capture_.isOpened()) throw std::runtime_error("cannot open video: " + path);
   }
-  bool read(const judge::BoardState&, cv::Mat& image,
+  bool read(const judge::BoardState&, const judge::PanelPixels&, cv::Mat& image,
             Clock::time_point& timestamp) override {
     if (!capture_.read(image)) return false;
     if (image.channels() == 1) cv::cvtColor(image, image, cv::COLOR_GRAY2BGR);
@@ -279,7 +309,7 @@ class HikRobotSource final : public ImageSource {
   HikRobotSource(double exposure_ms, double gain, const std::string& vid_pid,
                  std::function<bool()> idle)
       : camera_(exposure_ms, gain, vid_pid), idle_(std::move(idle)) {}
-  bool read(const judge::BoardState&, cv::Mat& image,
+  bool read(const judge::BoardState&, const judge::PanelPixels&, cv::Mat& image,
             Clock::time_point& timestamp) override {
     // Timed waits allow SIGINT/SIGTERM to unwind and restore camera settings,
     // even when no frame arrives (device missing, triggered mode, or disconnect).
@@ -301,7 +331,7 @@ class HikRobotSource final : public ImageSource {
 std::unique_ptr<ImageSource> make_source(const Options& options,
                                         const std::function<bool()>& idle) {
   (void)idle;  // Used by the HikRobot build while waiting for a frame.
-  if (options.source == "synthetic") return std::make_unique<SyntheticSource>();
+  if (options.source == "synthetic") return std::make_unique<SyntheticSource>(options.dynamic_board);
   if (options.source == "video") return std::make_unique<VideoSource>(options.video_path);
 #ifdef ENABLE_HIKROBOT
   if (options.source == "hikrobot") {
@@ -323,11 +353,14 @@ struct PendingFrame {
 
 class Runtime {
  public:
-  explicit Runtime(const Options& options)
+  Runtime(const Options& options, const judge::DoorConfig& door_config,
+          judge::UartBoardController* door_uart)
       : options_(options),
         predictions_(options.runtime_dir + "/predictions.csv"),
         commands_(options.runtime_dir + "/commands.txt"),
-        publisher_(options.shm_name, judge::kDefaultMaxFrameBytes) {
+        publisher_(options.shm_name, judge::kDefaultMaxFrameBytes),
+        door_config_(door_config),
+        door_uart_(door_uart) {
     std::filesystem::create_directories(options_.runtime_dir);
     // The judge must never consume answers or commands left by an earlier run.
     std::ofstream(options_.runtime_dir + "/predictions.csv", std::ios::trunc).close();
@@ -336,6 +369,29 @@ class Runtime {
     // displayed live and are not persisted by the judge.
     std::filesystem::remove(options_.runtime_dir + "/results.csv");
     std::filesystem::remove(options_.runtime_dir + "/door_events.csv");
+  }
+
+  ~Runtime() {
+    if (door_close_at_) {
+      try {
+        finish_door();
+      } catch (const std::exception& error) {
+        std::cerr << "door shutdown: " << error.what() << '\n';
+      }
+    }
+  }
+
+  void service_door() {
+    if (door_close_at_ && Clock::now() >= *door_close_at_) finish_door();
+  }
+
+  void finish_door() {
+    if (!door_close_at_) return;
+    if (!door_uart_->set_servo_angle(door_config_.close_angle_tenths)) {
+      throw std::runtime_error("door close command was not acknowledged");
+    }
+    door_close_at_.reset();
+    std::cout << "[door servo] action=close ack=OK\n" << std::flush;
   }
 
   void publish(std::uint64_t id, Clock::time_point timestamp, const cv::Mat& image,
@@ -349,6 +405,7 @@ class Runtime {
   }
 
   void poll(bool draining) {
+    service_door();
     if (!pending_.empty()) {
       // Answers are only eligible while their frame has been published and is
       // still awaiting judgment. This rejects advance guesses and late writes.
@@ -361,7 +418,7 @@ class Runtime {
       evaluate(pending_.front(), prediction);
       pending_.pop_front();
     }
-    handle_door_requests();
+    if (!door_uart_ || (!draining && !stop_requested)) handle_door_requests();
   }
 
   void drain() {
@@ -369,7 +426,7 @@ class Runtime {
       poll(true);
       if (!pending_.empty()) std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
-    handle_door_requests();
+    if (!door_uart_) handle_door_requests();
   }
 
   const judge::Scorer& scorer() const { return scorer_; }
@@ -404,12 +461,33 @@ class Runtime {
 
   void handle_door_requests() {
     for (std::uint32_t i = commands_.poll_open_requests(); i > 0; --i) {
-      const bool granted = scorer_.use_door_credit();
+      const char* result = "DENIED";
+      bool open_failed = false;
+      if (scorer_.door_credits() != 0) {
+        if (!door_uart_) {
+          scorer_.use_door_credit();
+          result = "GRANTED";
+        } else if (door_close_at_) {
+          result = "BUSY";
+        } else {
+          // A missing ACK can mean the board moved the servo but lost the
+          // reply. Arm cleanup before sending the open command.
+          door_close_at_ = Clock::now();
+          if (door_uart_->set_servo_angle(door_config_.open_angle_tenths)) {
+            door_close_at_ = Clock::now() + std::chrono::milliseconds(door_config_.hold_ms);
+            scorer_.use_door_credit();
+            result = "GRANTED";
+          } else {
+            result = "ERROR";
+            open_failed = true;
+          }
+        }
+      }
       std::cout << "[door " << door_request_index_++ << "] result="
-                << (granted ? "GRANTED" : "DENIED")
+                << result
                 << " remaining_credits=" << scorer_.door_credits() << '\n'
                 << std::flush;
-      // TODO(serial): send the physical door-open command here after its protocol is known.
+      if (open_failed) finish_door();
     }
   }
 
@@ -420,6 +498,9 @@ class Runtime {
   judge::Scorer scorer_;
   std::deque<PendingFrame> pending_;
   std::uint64_t door_request_index_ = 0;
+  judge::DoorConfig door_config_;
+  judge::UartBoardController* door_uart_;
+  std::optional<Clock::time_point> door_close_at_;
 };
 
 }  // namespace
@@ -440,16 +521,26 @@ int main(int argc, char** argv) {
       preview = std::make_unique<judge::RecordPreview>(options.record_preview_dir, options.fps);
     }
     const std::uint32_t seed = options.seed.value_or(std::random_device{}());
-    auto source = make_source(options, [&preview] { return !preview || preview->poll(); });
+    Runtime* active_runtime = nullptr;
+    auto source = make_source(options, [&] {
+      if (active_runtime) active_runtime->service_door();
+      return !preview || preview->poll();
+    });
     std::unique_ptr<judge::BoardController> board_controller;
+    judge::UartBoardController* door_uart = nullptr;
     if (options.board_controller == "uart") {
-      board_controller = std::make_unique<judge::UartBoardController>(config.uart);
+      auto uart = std::make_unique<judge::UartBoardController>(config.uart);
+      if (config.door.enabled) door_uart = uart.get();
+      board_controller = std::move(uart);
     } else {
       board_controller = std::make_unique<judge::ConsoleBoardController>();
     }
     judge::BoardSequence board_sequence(options.state_min_frames,
                                         options.state_max_frames, seed);
-    Runtime runtime(options);
+    judge::BoardMotion motion(seed);
+    judge::BoardImage displayed{};
+    Runtime runtime(options, config.door, door_uart);
+    active_runtime = &runtime;
     std::cout << "config=" << options.config_path
               << " state_duration_seconds=" << config.state_min_seconds << ".."
               << config.state_max_seconds << " effective_frames="
@@ -458,12 +549,15 @@ int main(int argc, char** argv) {
               << " uart_protocol_ready="
               << (config.uart.protocol_ready ? "yes" : "no")
               << " image_source=" << options.source << '\n'
+              << "board_display=" << (options.dynamic_board ? "dynamic" : "quadrants") << '\n'
+              << "door_mode=" << (door_uart ? "servo" : "logic-only") << '\n'
               << (!config.uart.protocol_ready
                       ? "UART disabled: using console board and synthetic source unless explicitly overridden\n"
                       : "")
               << "board_sequence_seed=" << seed
               << " color_map=0:red,1:blue"
-              << " position_map=0:top-left,1:top-right,2:bottom-left,3:bottom-right\n"
+              << (options.dynamic_board ? " geometry_log=glyph:x,y,widthxheight\n"
+                  : " position_map=0:top-left,1:top-right,2:bottom-left,3:bottom-right\n")
               << (options.board_controller == "console"
                       ? "warning: board controller is console-only; no physical UART command is sent\n"
                       : "board controller: UART physical commands enabled\n")
@@ -476,15 +570,32 @@ int main(int argc, char** argv) {
     std::uint64_t frame_id = 0;
 
     while (!stop_requested && (options.max_frames == 0 || frame_id < options.max_frames)) {
+      runtime.service_door();
       if (preview && !preview->poll()) break;
+      if (options.dynamic_board) {
+        // Avoid a burst of position commands when a previous frame ran late.
+        next_frame_time = std::max(next_frame_time, Clock::now());
+      }
       const bool state_changed = board_sequence.update(frame_id);
       Clock::time_point command_ready_at{};
-      if (state_changed) {
-        if (!board_controller->apply(board_sequence.current(), frame_id)) {
-          throw std::runtime_error("board command failed before frame " +
-                                   std::to_string(frame_id));
+      if (state_changed || options.dynamic_board) {
+        std::optional<judge::GlyphPlacement> glyph;
+        if (options.dynamic_board) {
+          if (state_changed) motion.next_state();
+          glyph = motion.at(static_cast<double>(frame_id) / options.fps);
         }
-        command_ready_at = Clock::now();
+        auto image = judge::render_board(config.uart.panel, board_sequence.current(),
+                                         board_sequence.noise(), glyph);
+        if (state_changed || image.pixels != displayed.pixels) {
+          if (!board_controller->apply(board_sequence.current(), frame_id, image)) {
+            throw std::runtime_error("board command failed before frame " +
+                                     std::to_string(frame_id));
+          }
+          displayed = std::move(image);
+          command_ready_at = Clock::now();
+        }
+      }
+      if (state_changed) {
         if (options.board_controller == "uart") {
           command_ready_at +=
               std::chrono::milliseconds(options.board_response_delay_ms);
@@ -492,10 +603,11 @@ int main(int argc, char** argv) {
         if (options.realtime) {
           next_frame_time = std::max(next_frame_time, command_ready_at);
         }
-        if (preview) {
+        if (preview || door_uart) {
           bool preview_open = true;
           while (!stop_requested && preview_open && Clock::now() < command_ready_at) {
-            preview_open = preview->poll();
+            runtime.service_door();
+            preview_open = !preview || preview->poll();
             if (preview_open) {
               std::this_thread::sleep_until(std::min(command_ready_at,
                   Clock::now() + std::chrono::milliseconds(10)));
@@ -509,11 +621,11 @@ int main(int argc, char** argv) {
       cv::Mat image;
       Clock::time_point timestamp;
       do {
-        if (!source->read(board_sequence.current(), image, timestamp)) {
+        if (!source->read(board_sequence.current(), displayed.pixels, image, timestamp)) {
           image.release();
           break;
         }
-      } while (state_changed && timestamp < command_ready_at);
+      } while (timestamp < command_ready_at);
       if (image.empty()) break;
       runtime.publish(frame_id++, timestamp, image, board_sequence.current());
       if (recorder) recorder->write(image);
@@ -523,6 +635,7 @@ int main(int argc, char** argv) {
         std::this_thread::sleep_until(next_frame_time);
       }
     }
+    runtime.finish_door();
     runtime.drain();
     if (recorder) recorder->finish();
     if (preview) preview->finish();

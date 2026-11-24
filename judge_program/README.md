@@ -2,7 +2,7 @@
 
 `judge_program` 生成灯板颜色、数字和位置，在命令成功下发后采集图像，通过 POSIX 共享内存发布 BGR 帧，然后实时读取选手答案并评分。
 
-> 最新灯板协议见工作区根目录 [readme.md](../readme.md)（注意小写文件名）。当前使用 14 字节命令和 14 字节应答，`config.yaml` 已同步；`SERIAL_PROTOCOL.md` 是不兼容的旧版记录。
+> 裁判使用新版 16×16 逐灯 RGB 协议。实物灯板需使用匹配的逐灯固件，随附的 `vision_LED.zip` 内是旧 14 字节字符协议，无法与新版裁判通信。协议见仓库根目录的小写 [readme.md](../readme.md)。
 
 ## 1. 规则与真值
 
@@ -113,45 +113,29 @@ judge_program/
 
 图像源会在未传入 `--source` 时自动选择：`uart.protocol_ready: 1` 使用 `hikrobot`，`uart.protocol_ready: 0` 使用 `synthetic`。后一种模式还会自动切换为 `console` 灯板控制器，不访问串口。启动日志会打印最终的 `image_source=hikrobot` 或 `image_source=synthetic`。命令行显式参数优先。
 
-UART 配置按根目录 `readme.md` 的最新协议发送 14 字节完整状态：`FF EN CHAR X Y SIZE COLOR MODE BRIGHT BMIN BMAX PER_L PER_H 0D`。比赛只用数字 0..9、红蓝颜色、固定亮度 `0x40`（64），`MODE=0`，呼吸字段全部填 0。`device` 默认为 `/dev/ttyACM0`。
+裁判使用 `serial_move_test.py` 的 0–9 七段 5×7 字模，在 16×16 灯板上生成逐灯图像。默认亮度 64，`uart.panel.positions` 中的字模左上角按左上、右上、左下、右下依次为 `[1,0]`、`[9,0]`、`[1,8]`、`[9,8]`。同一象限内的坐标可以调整，字模必须完整落在该象限。
 
-`position_values_hex` 仍按位置 0/1/2/3（左上、右上、左下、右下）排列，但每项现在是三个十六进制字节 `X Y SIZE`，会一起替换模板中的 `{position}`：
+每次更换显示状态，从 256 颗灯珠中均匀抽取两个不同的位置并各翻转一次。原来亮的灯珠熄灭，原来灭的按当前数字的颜色和亮度点亮。两点保持到下一次换状态，重发复用原帧。相同 `--seed` 可复现真值序列与噪点序列，两个序列独立抽样。真值仍是翻转前的颜色和数字。终端 `noise_indices` 为从 0 起算的灯珠索引，行、列分别为 `index / 16` 和 `index % 16`。
 
-| 位置 | YAML 值 | X/Y（十进制） | 字模 |
-|---|---|---|---|
-| 0 左上 | `01 00 01` | 1, 0 | 5×7 |
-| 1 右上 | `09 00 01` | 9, 0 | 5×7 |
-| 2 左下 | `01 08 01` | 1, 8 | 5×7 |
-| 3 右下 | `09 08 01` | 9, 8 | 5×7 |
-
-`X/Y` 是字模左上角，范围为 0..15。`SIZE=1/2/3/4` 分别为 5×7、6×8、8×11、10×14；四象限比赛默认使用 1 档，修改时注意字模不能超出预期象限。
-
-每发送一包，必须读走一包 14 字节应答，避免固件 USB 发送忙导致后续解析停滞。`ack.required` 必须为 `1`，`timeout_ms` 默认 1000；收到 `FF 00 00 00 00 00 00 00 00 00 00 00 00 0D` 才算成功。状态 1 表示字段非法，超时或拒绝会中止比赛，不会将该状态用于后续取图。程序支持分段应答和帧头重新同步，读写均有总超时。默认 `retry_count: 0`；协议没有事务编号，建议排除错误后重新启动，避免延迟应答与重发混淆。门控命令不属于当前协议。
-
-例如红色数字 5、左上象限、亮度 64：
+线上负载按行优先排列，每颗灯三个字节 R、G、B。LEN 与 CRC 均以小端发送，CRC-16/CCITT-FALSE 覆盖 LEN、TYPE 和负载。格式如下。
 
 ```text
-发送：FF 01 35 01 00 01 00 00 40 00 00 00 00 0D
-应答：FF 00 00 00 00 00 00 00 00 00 00 00 00 0D
+发送   AA 55 | 00 03 | 01 | 768 字节 RGB | CRC_L CRC_H | 0D   共 776 字节
+成功   AA 55 | 01 00 | 80 | 00          | EC E9       | 0D   共 9 字节
 ```
 
-UART 字段含义：
+每发送一帧都要读完应答。`ack.required` 保持为 `1`，读取和写入各有总超时。应答通过帧头、LEN、TYPE、CRC 和帧尾检查后才读取状态码，1 表示类型或长度错误，2 表示板端 CRC 校验失败，4 表示参数越界。默认 `retry_count: 0`。串口协议没有事务编号，启用重试时可能收到前次延迟的应答。新版固件还支持舵机帧，见开门协议一节。
 
 | YAML 字段 | 用途 |
 |---|---|
 | `device` | 串口设备路径或稳定 udev 名 |
 | `baud_rate`, `data_bits`, `parity`, `stop_bits`, `flow_control` | 串口基本参数 |
 | `write_timeout_ms`, `retry_count` | 写入超时和失败重试 |
-| `board_command_hex_template` | 完整 14 字节灯板命令帧模板 |
-| `color_red_hex`, `color_blue_hex` | 红色和蓝色的协议值 |
-| `digit_values_hex` | 下标 0..9 对应的 10 个数字协议值 |
-| `position_values_hex` | 左上、右上、左下、右下的 4 组 `X Y SIZE` 字节 |
-| `byte_order`, `checksum` | 多字节字段字节序及帧尾说明；当前关闭呼吸，不使用周期字段，也无额外校验和 |
-| `ack.*` | `required: 1`，14 字节成功应答和读取总超时 |
-| `door.open_command_hex` | 实体开门命令 |
-| `notes` | 协议版本、联调结论或其他备注 |
+| `protocol.format` | 当前固定为 `rgb16x16-v1` |
+| `panel.brightness`, `panel.positions` | 亮度 1–255，四个象限各自的 `[x,y]` 字模起点 |
+| `ack.required`, `ack.timeout_ms` | 必须读取 9 字节应答，默认总超时 1000 ms |
 
-`protocol_ready` 保持为 `1`，使用 UART 与海康相机模式。升级固件后需实机确认新协议的 ACK、位置方向和断线处理；无硬件时将其设为 `0` 进入合成模式。
+`protocol_ready` 为 `1` 时默认使用 UART 与海康相机。升级固件后实机确认 ACK、位置方向和断线处理。无硬件时可设为 `0`，或显式指定 `--board-controller console --source synthetic`。
 
 ## 4. 使用前置
 
@@ -206,7 +190,7 @@ ARM64 将 `amd64` 改为 `arm64`。
 ./build-hik/board_uart_test
 ```
 
-它读取 `config.yaml`，默认向 `/dev/ttyACM0` 发送 8 个状态，间隔 2.5 秒：红色数字 0/1/2/3 依次出现在左上/右上/左下/右下，然后蓝色数字 4/5/6/7 依次出现在这四个象限。终端打印每次发送的 14 字节报文和 ACK 结果，任一失败立即停止。全部通过时打印 `PASS`，结束后保留最后一个显示状态。此工具不启动相机、选手程序或评分，不要与其他占用该串口的程序同时运行。
+它读取 `config.yaml`，默认向 `/dev/ttyACM0` 发送 8 个状态，间隔 2.5 秒。红色数字 0/1/2/3 依次出现在左上/右上/左下/右下，随后是蓝色数字 4/5/6/7。每个状态恰好翻转两颗灯珠，并打印噪点索引、776 字节报文和 ACK。全部通过时打印 `PASS`，结束后保留最后一个显示状态。该工具只需灯板，无需相机、选手程序或评分。
 
 ```bash
 # 只发送第一个状态：红色 0，左上象限
@@ -216,10 +200,17 @@ ARM64 将 `amd64` 改为 `arm64`。
 ./build-hik/board_uart_test --config config.yaml --device /dev/ttyACM0 --interval-ms 3000
 
 # 只检查即将发送的报文，不访问串口
-./build-hik/board_uart_test --dry-run
+./build-hik/board_uart_test --dry-run --count 1 --seed 123
 ```
 
 普通版构建也提供 `./build/board_uart_test`。从其他目录运行时应通过 `--config` 指定配置文件路径。实机工具要求 `uart.protocol_ready: 1`，`--dry-run` 不受该限制。
+
+加上 `--dynamic-board` 可独立演示整板移动与变字号。`--count` 此时是展示段数，`--interval-ms` 是每段时长。红蓝交替，数字按 0–9 循环。下列第一条命令只打印像素有变化的报文，第二条使用匹配新版固件的实体灯板。
+
+```bash
+./build-hik/board_uart_test --dynamic-board --dry-run --count 2 --seed 123
+./build-hik/board_uart_test --dynamic-board --device /dev/ttyACM0 --count 8
+```
 
 ## 6. 载入选手程序
 
@@ -275,7 +266,7 @@ JUDGE_BIN=./build-hik/vision_judge \
   --source synthetic --max-frames 300 --seed 123
 ```
 
-合成图是 640x480 BGR，中央是被分为四象限的 400x400 大正方形，只在指定位置绘制数字。它与真值使用同一个 `BoardState`，适合端到端软件联调。
+默认合成源是原来的 640×480 BGR 彩色方板和白色数字。加 `--dynamic-board` 后，合成源显示与串口发送内容对应的 16×16 黑底红蓝圆灯珠。
 
 ### 海康相机
 
@@ -381,6 +372,34 @@ ffprobe -v error -count_frames -select_streams v:0 \
 
 开发验证：`video_recorder_test` 使用 OpenCV 读回检查尺寸和 BGR；若有 Python 3、`ffmpeg` 与 `ffprobe`，CMake 还会注册 `video_recording_integration_test`。若安装了 Qt5 Widgets/Test 开发包，会额外注册 `record_preview_test`，在 offscreen HighGUI 中实际注入缩放后鼠标点击、R/S/Esc 和窗口关闭事件，并驱动真实裁判主循环的合成源，检查分段、空档排除、旧文件保留、录像不含 UI 及 SIGINT/SIGTERM 保存。Qt5 仅用于可选测试，不给生产界面增加新的框架依赖。所有测试均使用独立临时目录，不访问相机或串口。
 
+### 7.2 整板移动与变字号
+
+`--dynamic-board` 是演示与联调选项。默认比赛模式沿用四象限。动态模式每段沿用原有 60–90 个发布帧，段首抽取字号，可选 5×7、6×8、8×11、10×14。字模按最近邻放大，沿双轴正弦轨迹逐格移动，始终完整落在 16×16 内。每段抽取的两个绝对灯珠位置保持固定，并与当前字形的亮灭做异或。评分真值仍是本段的颜色与数字。
+
+裁判按 30 FPS 取样运动位置。段首发送新状态，段内仅在像素变化时下发。每次发送都校验 ACK，配置中的 200 ms 稳定等待只在段首执行。运动时间随已发布的图像推进。使用串口的动态模式要求实时节奏。
+
+在 `judge_program/` 下开启无硬件预览。点击 **Start** 或按 **R** 开始录像，点击 **Stop** 或按 **S** 保存片段，关闭窗口退出。
+
+```bash
+mkdir -p recordings
+demo=$(mktemp -d ./recordings/dynamic.XXXXXX)
+./build/vision_judge --dynamic-board --source synthetic --board-controller console \
+  --record-preview "$demo" --runtime-dir "$demo/protocol" \
+  --shm-name "/judge_dynamic_${demo##*.}" --seed 123
+```
+
+海康取图、串口控制和手动录像可同时使用。先确认海康相机空闲，并在 `config.yaml` 中填入新版灯板的串口设备，再执行以下命令。
+
+```bash
+mkdir -p recordings
+demo=$(mktemp -d ./recordings/dynamic-hik.XXXXXX)
+./build-hik/vision_judge --dynamic-board --source hikrobot --board-controller uart \
+  --record-preview "$demo" --runtime-dir "$demo/protocol" \
+  --shm-name "/judge_dynamic_hik_${demo##*.}" --seed 123
+```
+
+终端的 `glyph=x,y,宽x高` 是实际放置位置和字号。`noise_indices` 是该段固定的两个灯珠索引。
+
 ## 8. 参数表
 
 | 参数 | 默认值 | 说明 |
@@ -391,6 +410,7 @@ ffprobe -v error -count_frames -select_streams v:0 \
 | `--record-video PATH.avi` | 关闭 | 同步记录实际发布的 BGR 帧，AVI/MJPG、30 FPS，拒绝覆盖已有文件；见 7.1 |
 | `--record-preview DIR` | 关闭 | 实时显示，Start/R 开始、Stop/S 停止，支持分段；与 `--record-video` 互斥；见 7.1 |
 | `--board-controller` | 配置值（当前为 `uart`） | 覆盖为 `uart` 或 `console` |
+| `--dynamic-board` | 关闭 | 开启 16×16 整板移动、分段变字号与黑底圆灯珠合成预览 |
 | `--state-min-frames` | YAML 换算 | 覆盖配置的最少帧数，仅建议测试时使用 |
 | `--state-max-frames` | YAML 换算 | 覆盖配置的最多帧数，仅建议测试时使用 |
 | `--board-response-delay-ms` | YAML 配置（200） | UART 命令后的灯板稳定等待时间 |
@@ -424,7 +444,19 @@ ffprobe -v error -count_frames -select_streams v:0 \
 - 同一帧只采用第一个合法答案。
 - 超前、超时或格式错误的行不得分，并在结束摘要中计数。
 
-请求开门时向同目录 `commands.txt` 追加 `open` 并 flush。当前裁判会消耗一次机会并打印 `GRANTED` 或 `DENIED`；灯板串口协议没有定义门控命令，因此不会驱动实体门。
+请求开门时向同目录 `commands.txt` 追加一行 `open` 并 flush。连续识别正确 900 帧可获得一次开门额度。使用 UART 且启用 `door` 时，裁判通过同一串口给新版固件发送舵机帧，收到成功应答后消耗一次额度并打印 `GRANTED`。默认开到 90°，从该应答起保持 15 秒，再发关门角度。舵机帧类型为 `0x02`，总长 10 字节，角度负载为小端整数，单位为 0.1°。舵机帧和灯板帧各自等待读完应答。ACK 确认板端接受目标角度，实际位置需实机观察。
+
+```yaml
+door:
+  enabled: 1
+  open_angle_tenths: 900
+  close_angle_tenths: 0
+  hold_ms: 15000
+```
+
+关门角度暂设 0°，联机前按门的实际闭合位置核对 `close_angle_tenths`。无额度返回 `DENIED`。舵机仍处于开启计时且有剩余额度时返回 `BUSY`，原关门时刻和额度保持原值。开门应答失败返回 `ERROR`、保留额度并尝试关门。正常退出时，若已开启则提前发关门指令。串口断开、进程被强杀或板子掉电时，需实机确认门的位置。
+
+使用 `--board-controller console`、设置 `door.enabled: 0` 或使用没有 `door` 段的旧配置时，仅处理逻辑开门额度。实体门需要支持 `0x02` 的新版固件。
 
 ## 10. 终端输出
 
@@ -438,7 +470,7 @@ board_sequence_seed=123 color_map=0:red,1:blue position_map=0:top-left,1:top-rig
 
 ## 11. 正式比赛检查
 
-- 已实现真实 UART `BoardController`；`apply()` 成功表示已读完 14 字节状态 0 应答，之后再等待配置的灯板稳定时间。
+- 实机检查 UART 日志出现 `ack=OK frame_bytes=776`，然后确认灯板稳定等待时间和显示效果。
 - 物理灯板 0/1/2/3 与相机图像左上/右上/左下/右下一致。
 - 已用红、蓝实物验证 Bayer 转 BGR 通道顺序。
 - 曝光、增益、焦距、白平衡和灯板位置已固定。

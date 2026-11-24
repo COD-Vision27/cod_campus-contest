@@ -1,7 +1,7 @@
 #include "judge/board_controller.hpp"
 #include "judge/config.hpp"
 
-#include <array>
+#include <algorithm>
 #include <cassert>
 #include <chrono>
 #include <cstdlib>
@@ -28,13 +28,14 @@ struct Port {
   ~Port() { close(master); }
 };
 
-Bytes receive_command(int fd) {
-  Bytes bytes(14);
+template <typename Packet = judge::BoardPacket>
+Packet receive_command(int fd) {
+  Packet bytes{};
   std::size_t offset = 0;
   while (offset < bytes.size()) {
     pollfd descriptor{fd, POLLIN, 0};
     assert(poll(&descriptor, 1, 2000) == 1);
-    const auto count = read(fd, bytes.data() + offset, bytes.size() - offset);
+    const auto count = read(fd, bytes.data() + offset, std::min<std::size_t>(31, bytes.size() - offset));
     assert(count > 0);
     offset += static_cast<std::size_t>(count);
   }
@@ -46,11 +47,11 @@ void reply(int fd, const Bytes& bytes) {
 }
 
 Bytes ack(unsigned char status = 0) {
-  Bytes bytes(14, 0);
-  bytes[0] = 0xff;
-  bytes[1] = status;
-  bytes[13] = 0x0d;
-  return bytes;
+  // Literal vectors from the protocol specification.
+  assert(status <= 2);
+  constexpr unsigned char low[]{0xec, 0xcd, 0xae};
+  constexpr unsigned char high[]{0xe9, 0xf9, 0xc9};
+  return {0xaa, 0x55, 1, 0, 0x80, status, low[status], high[status], 0x0d};
 }
 
 template <typename Function>
@@ -68,26 +69,54 @@ void test_commands(judge::UartConfig config) {
   Port port;
   config.device = ptsname(port.master);
   judge::UartBoardController controller(config);
+  // Digit 0, position 0 toggles index 1 off and 255 on. For other
+  // states the index pair deliberately spans diagonally across the panel.
+  const judge::NoisePixels flips{1, 255};
   std::thread board([&] {
-    // All 80 competition states: real byte stream, independently specified
-    // coordinates, ASCII digit, fixed mode and brightness, and 14-byte ACK.
-    const std::array<unsigned char, 4> xs{1, 9, 1, 9};
-    const std::array<unsigned char, 4> ys{0, 0, 8, 8};
+    // Clean digit masks use a separate, human-readable representation.
+    constexpr const char* rows[10][7] = {
+        {"11111","10001","10001","10001","10001","10001","11111"},
+        {"00000","00100","00100","00100","00100","00100","00000"},
+        {"11111","00001","00001","11111","10000","10000","11111"},
+        {"11111","00001","00001","11111","00001","00001","11111"},
+        {"00000","10001","10001","11111","00001","00001","00000"},
+        {"11111","10000","10000","11111","00001","00001","11111"},
+        {"11111","10000","10000","11111","10001","10001","11111"},
+        {"11111","00001","00001","00001","00001","00001","00000"},
+        {"11111","10001","10001","11111","10001","10001","11111"},
+        {"11111","10001","10001","11111","00001","00001","11111"},
+    };
     for (int color = 0; color < 2; ++color) {
       for (int digit = 0; digit < 10; ++digit) {
         for (int position = 0; position < 4; ++position) {
-          const Bytes expected{0xff, 1, static_cast<unsigned char>('0' + digit),
-              xs[position], ys[position], 1, static_cast<unsigned char>(color),
-              0, 0x40, 0, 0, 0, 0, 0x0d};
-          assert(receive_command(port.master) == expected);
-          // Noise and a malformed candidate must not hide a valid reply.
+          const auto packet = receive_command(port.master);
+          assert((Bytes(packet.begin(), packet.begin() + 5) == Bytes{0xaa, 0x55, 0, 3, 1}));
+          assert(packet.back() == 0x0d);
+          int changed = 0;
+          for (int led = 0; led < 256; ++led) {
+            const int x = led % 16 - (1 + (position % 2) * 8);
+            const int y = led / 16 - (position / 2) * 8;
+            const bool lit = x >= 0 && x < 5 && y >= 0 && y < 7 && rows[digit][y][x] == '1';
+            const auto value = packet[5 + 3 * led + 2 * color];
+            assert(value == 0 || value == 64);
+            const bool flipped = (value != 0) != lit;
+            assert(flipped == (led == flips[0] || led == flips[1]));
+            changed += flipped;
+            assert(packet[5 + 3 * led + 1] == 0);
+            assert(packet[5 + 3 * led + 2 * (1 - color)] == 0);
+          }
+          assert(changed == 2);
+          // Junk, overlapping SOF and malformed CRC must not hide a valid reply.
           if (digit == 0 && position == 0) {
-            reply(port.master, Bytes{0x22, 0xff, 0x55});
+            reply(port.master, Bytes{0x22, 0xaa});
+            auto malformed = ack();
+            malformed[6] ^= 1;
+            reply(port.master, malformed);
           }
           const auto response = ack();
-          reply(port.master, Bytes(response.begin(), response.begin() + 5));
+          reply(port.master, Bytes(response.begin(), response.begin() + 1));
           std::this_thread::sleep_for(std::chrono::milliseconds(1));
-          reply(port.master, Bytes(response.begin() + 5, response.end()));
+          reply(port.master, Bytes(response.begin() + 1, response.end()));
         }
       }
     }
@@ -95,7 +124,8 @@ void test_commands(judge::UartConfig config) {
   for (int color = 0; color < 2; ++color) {
     for (int digit = 0; digit < 10; ++digit) {
       for (int position = 0; position < 4; ++position) {
-        assert(controller.apply({color, digit, position}, 0));
+        const judge::BoardState state{color, digit, position};
+        assert(controller.apply(state, 0, judge::render_board(config.panel, state, flips)));
       }
     }
   }
@@ -110,25 +140,74 @@ void test_failure(judge::UartConfig config, int scenario) {
   judge::UartBoardController controller(config);
   std::thread board([&] {
     receive_command(port.master);
-    if (scenario == 0) {
-      reply(port.master, ack(1));  // Explicit rejection must fail immediately.
-    } else if (scenario == 1) {
-      // A truncated legacy-length ACK must time out, not count as success.
-      reply(port.master, Bytes{0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x0d});
+    if (scenario == 0 || scenario == 1) {
+      reply(port.master, ack(static_cast<unsigned char>(scenario + 1)));
     } else if (scenario == 2) {
+      auto truncated = ack();
+      truncated.pop_back();
+      reply(port.master, truncated);
+    } else if (scenario == 3) {
       // A trickle of malformed bytes must not extend the total ACK deadline.
       for (int i = 0; i < 6; ++i) {
-        reply(port.master, Bytes{0xff});
+        reply(port.master, Bytes{0xaa});
         std::this_thread::sleep_for(std::chrono::milliseconds(30));
       }
+    } else if (scenario >= 4 && scenario <= 7) {
+      auto malformed = ack();
+      constexpr int field[]{2, 4, 6, 8};  // LEN, TYPE, CRC, TAIL
+      malformed[field[scenario - 4]] ^= 1;
+      reply(port.master, malformed);
     }
-    // scenario 3 sends no reply.
   });
   const auto start = Clock::now();
-  assert(!controller.apply({0, 5, 0}, 0));
+  assert(!controller.apply({0, 5, 0}, 0, judge::render_board(config.panel, {0, 5, 0}, {1, 255})));
   const auto elapsed = Clock::now() - start;
   assert(elapsed < std::chrono::seconds(1));
-  if (scenario != 0) assert(elapsed >= std::chrono::milliseconds(80));
+  if (scenario >= 2) assert(elapsed >= std::chrono::milliseconds(80));
+  board.join();
+}
+
+void test_retry(judge::UartConfig config) {
+  Port port;
+  config.device = ptsname(port.master);
+  config.ack_timeout_ms = 100;
+  config.retry_count = 1;
+  judge::UartBoardController controller(config);
+  std::thread board([&] {
+    const auto first = receive_command(port.master);  // No ACK for first attempt.
+    assert(receive_command(port.master) == first);
+    reply(port.master, ack());
+  });
+  const auto image = judge::render_board(config.panel, {1, 8, 3}, {0, 255},
+                                         judge::GlyphPlacement{6, 2, 10, 14});
+  assert(controller.apply({1, 8, 3}, 0, image));
+  board.join();
+}
+
+void test_servo(judge::UartConfig config) {
+  const judge::ServoPacket open{0xaa, 0x55, 2, 0, 2, 0x84, 3, 0xd0, 0xdc, 0x0d};
+  assert(judge::encode_servo_command(900) == open);
+  expect_invalid([] { judge::encode_servo_command(1801); });
+
+  Port port;
+  config.device = ptsname(port.master);
+  judge::UartBoardController controller(config);
+  const judge::BoardState state{0, 5, 0};
+  const auto image = judge::render_board(config.panel, state, {1, 255});
+  std::thread board([&] {
+    assert(receive_command<judge::ServoPacket>(port.master) == open);
+    const auto response = ack();
+    reply(port.master, Bytes(response.begin(), response.begin() + 4));
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    reply(port.master, Bytes(response.begin() + 4, response.end()));
+    assert(receive_command(port.master) == judge::encode_board_command(image.pixels));
+    reply(port.master, response);
+    assert(receive_command<judge::ServoPacket>(port.master) == judge::encode_servo_command(0));
+    reply(port.master, Bytes{0xaa, 0x55, 1, 0, 0x80, 4, 0x68, 0xa9, 0x0d});
+  });
+  assert(controller.set_servo_angle(900));
+  assert(controller.apply(state, 0, image));
+  assert(!controller.set_servo_angle(0));
   board.join();
 }
 }  // namespace
@@ -136,25 +215,30 @@ void test_failure(judge::UartConfig config, int scenario) {
 int main(int argc, char** argv) {
   assert(argc == 2);
   const auto config = judge::load_config(argv[1]).uart;
-  // Expected red '5', top-left, 5x7, fixed brightness 64.
-  assert(judge::encode_board_command(config, {0, 5, 0}) ==
-      (Bytes{0xff, 1, 0x35, 1, 0, 1, 0, 0, 0x40, 0, 0, 0, 0, 0x0d}));
+  const auto& panel = config.panel;
+  // Reference script CRC for red 5 in TL, toggling x=1/y=0 off and x=15/y=15 on.
+  const auto known = judge::render_board(panel, {0, 5, 0}, {1, 255});
+  const auto known_frame = judge::encode_board_command(known.pixels);
+  assert((Bytes(known_frame.end() - 3, known_frame.end()) == Bytes{0xa2, 0x4c, 0x0d}));
+  expect_invalid([&] { judge::render_board(panel, {2, 5, 0}, {0, 1}); });
+  expect_invalid([&] { judge::render_board(panel, {0, -1, 0}, {0, 1}); });
+  expect_invalid([&] { judge::render_board(panel, {0, 5, 4}, {0, 1}); });
+  expect_invalid([&] { judge::render_board(panel, {0, 5, 0}, {0, 0}); });
+  expect_invalid([&] { judge::render_board(panel, {0, 5, 0}, {0, 256}); });
+  expect_invalid([&] { judge::render_board(panel, {0, 5, 0}, {0, 1},
+                                           judge::GlyphPlacement{7, 2, 10, 14}); });
   auto bad = config;
-  bad.position_values_hex[0] = "01";
-  expect_invalid([&] { judge::encode_board_command(bad, {0, 5, 0}); });
-  bad.position_values_hex[0] = "10 00 01";
-  expect_invalid([&] { judge::encode_board_command(bad, {0, 5, 0}); });
-  bad.position_values_hex[0] = "01 00 00";
-  expect_invalid([&] { judge::encode_board_command(bad, {0, 5, 0}); });
-  bad.position_values_hex[0] = "01 00 1G";
-  expect_invalid([&] { judge::encode_board_command(bad, {0, 5, 0}); });
+  bad.panel.x[0] = 4;
+  expect_invalid([&] { judge::render_board(bad.panel, {0, 5, 0}, {0, 1}); });
+  bad = config;
+  bad.panel.brightness = 0;
+  expect_invalid([&] { judge::render_board(bad.panel, {0, 5, 0}, {0, 1}); });
   bad = config;
   bad.ack_required = false;
   expect_invalid([&] { judge::UartBoardController controller(bad); });
-  bad = config;
-  bad.ack_success_hex = "FF 00 00 00 00 00 00 00 00 00 00 0D";
-  expect_invalid([&] { judge::UartBoardController controller(bad); });
 
   test_commands(config);
-  for (int scenario = 0; scenario < 4; ++scenario) test_failure(config, scenario);
+  for (int scenario = 0; scenario < 9; ++scenario) test_failure(config, scenario);
+  test_retry(config);
+  test_servo(config);
 }

@@ -35,8 +35,8 @@ Recognition recognize(const cv::Mat& bgr) {
 
   // 转 HSV 使用 cv::COLOR_BGR2HSV；模型需要 RGB 时使用 cv::COLOR_BGR2RGB。
   // Replace this function with the contestant's color and digit recognition.
-  // color: 0 = red, 1 = blue.
-  std::cout<<bgr.rows<<" "<<bgr.cols<<std::endl;
+  // color: 0 = red, 1 = blue.  
+  // std::cout<<bgr.rows<<" "<<bgr.cols<<std::endl;
   cv::imshow("ts",bgr);
   cv::waitKey(1);
   return {0, 0};

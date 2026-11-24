@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <set>
 #include <string>
 
 #include <QApplication>
@@ -76,9 +77,10 @@ void verify_clip(const std::filesystem::path& path, int count, bool red) {
 }
 
 void verify_cli(const std::filesystem::path& root, const std::string& config, bool screenshot,
-                int exit_signal = 0) {
+                int exit_signal = 0, bool dynamic_board = false) {
   stop_requested = 0;  // Each in-process CLI invocation starts with fresh signal state.
-  const std::string suffix = exit_signal ? "-signal-" + std::to_string(exit_signal) : "";
+  const std::string suffix = dynamic_board ? "-dynamic"
+      : exit_signal ? "-signal-" + std::to_string(exit_signal) : "";
   const auto clips = root / ("cli-clips" + suffix);
   std::filesystem::create_directory(clips);
   std::vector<std::string> arguments = {
@@ -87,6 +89,7 @@ void verify_cli(const std::filesystem::path& root, const std::string& config, bo
       "--runtime-dir", (root / ("cli-runtime" + suffix)).string(), "--shm-name",
       "/judge_preview_cli_" + std::to_string(::getpid()), "--max-frames", "120",
       "--prediction-timeout-ms", "0", "--seed", "123"};
+  if (dynamic_board) arguments.push_back("--dynamic-board");
   std::vector<char*> argv;
   for (auto& argument : arguments) argv.push_back(argument.data());
   QTimer timer;
@@ -95,7 +98,8 @@ void verify_cli(const std::filesystem::path& root, const std::string& config, bo
     ++tick;
     if (tick == 2 || tick == 9) send_click(100, 575);
     if (tick == 4 && screenshot) {
-      assert(window()->grab().save(QString::fromStdString((root / "synthetic-preview.png").string())));
+      const auto name = dynamic_board ? "dynamic-preview.png" : "synthetic-preview.png";
+      assert(window()->grab().save(QString::fromStdString((root / name).string())));
     }
     if (tick == 6) send_click(280, 575);
     if (tick == 13) {
@@ -109,6 +113,7 @@ void verify_cli(const std::filesystem::path& root, const std::string& config, bo
   timer.stop();
   assert(tick == 13);  // Window-close or signal, not max-frames, ended the CLI.
   int clips_found = 0;
+  std::set<std::string> lit_masks;
   for (const auto& entry : std::filesystem::directory_iterator(clips)) {
     cv::VideoCapture input(entry.path().string());
     assert(input.isOpened());
@@ -117,15 +122,30 @@ void verify_cli(const std::filesystem::path& root, const std::string& config, bo
     while (input.read(frame)) {
       assert(frame.size() == cv::Size(640, 480));
       const auto corner = frame.at<cv::Vec3b>(470, 10);
-      for (int channel = 0; channel < 3; ++channel) assert(std::abs(corner[channel] - 28) < 10);
-      const auto color = frame.at<cv::Vec3b>(70, 150);
-      assert(color[2] > 150 || color[0] > 150);
+      for (int channel = 0; channel < 3; ++channel) {
+        assert(std::abs(corner[channel] - (dynamic_board ? 0 : 28)) < 10);
+      }
+      if (dynamic_board) {
+        std::string lit;
+        for (int row = 0; row < 16; ++row) {
+          for (int col = 0; col < 16; ++col) {
+            const auto led = frame.at<cv::Vec3b>(52 + 25 * row, 132 + 25 * col);
+            lit += (led[0] > 100 || led[2] > 100) ? '1' : '0';
+          }
+        }
+        assert(lit.find('1') != std::string::npos);
+        lit_masks.insert(std::move(lit));
+      } else {
+        const auto color = frame.at<cv::Vec3b>(70, 150);
+        assert(color[2] > 150 || color[0] > 150);
+      }
       ++count;
     }
     assert(count >= 2);
     ++clips_found;
   }
   assert(clips_found == 2);
+  if (dynamic_board) assert(lit_masks.size() >= 2);
 }
 }  // namespace
 
@@ -202,6 +222,7 @@ int main(int argc, char** argv) {
   verify_cli(root, argv[1], keep_artifacts);
   verify_cli(root, argv[1], false, SIGINT);
   verify_cli(root, argv[1], false, SIGTERM);
+  verify_cli(root, argv[1], keep_artifacts, 0, true);
   if (!keep_artifacts) std::filesystem::remove_all(root);
   else std::cout << "GUI test artifacts: " << root << '\n';
   if (keep_artifacts) std::filesystem::remove(temporary);

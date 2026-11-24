@@ -1,6 +1,5 @@
 #include "judge/config.hpp"
 
-#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -18,8 +17,11 @@ cv::FileNode required(const cv::FileNode& parent, const char* name) {
   return node;
 }
 
-std::uint32_t read_u32(const cv::FileNode& parent, const char* name) {
-  const double value = static_cast<double>(required(parent, name));
+std::uint32_t as_u32(const cv::FileNode& node, const char* name) {
+  if (!node.isInt() && !node.isReal()) {
+    throw std::runtime_error(std::string("invalid unsigned config field: ") + name);
+  }
+  const double value = static_cast<double>(node);
   if (!std::isfinite(value) || value < 0.0 ||
       value > std::numeric_limits<std::uint32_t>::max() ||
       value != static_cast<double>(static_cast<std::uint64_t>(value))) {
@@ -28,15 +30,8 @@ std::uint32_t read_u32(const cv::FileNode& parent, const char* name) {
   return static_cast<std::uint32_t>(value);
 }
 
-std::vector<std::string> read_string_sequence(const cv::FileNode& parent,
-                                              const char* name) {
-  const cv::FileNode node = required(parent, name);
-  if (!node.isSeq()) {
-    throw std::runtime_error(std::string("config field must be a sequence: ") + name);
-  }
-  std::vector<std::string> result;
-  for (const auto& item : node) result.push_back(static_cast<std::string>(item));
-  return result;
+std::uint32_t read_u32(const cv::FileNode& parent, const char* name) {
+  return as_u32(required(parent, name), name);
 }
 
 }  // namespace
@@ -72,31 +67,51 @@ JudgeConfig load_config(const std::string& path) {
   config.uart.retry_count = read_u32(uart, "retry_count");
 
   const cv::FileNode protocol = required(uart, "protocol");
-  config.uart.byte_order =
-      static_cast<std::string>(required(protocol, "byte_order"));
-  config.uart.board_command_hex_template =
-      static_cast<std::string>(required(protocol, "board_command_hex_template"));
-  config.uart.color_red_hex =
-      static_cast<std::string>(required(protocol, "color_red_hex"));
-  config.uart.color_blue_hex =
-      static_cast<std::string>(required(protocol, "color_blue_hex"));
-  config.uart.digit_values_hex =
-      read_string_sequence(protocol, "digit_values_hex");
-  config.uart.position_values_hex =
-      read_string_sequence(protocol, "position_values_hex");
-  config.uart.checksum =
-      static_cast<std::string>(required(protocol, "checksum"));
+  if (static_cast<std::string>(protocol["format"]) != "rgb16x16-v1") {
+    throw std::runtime_error("uart.protocol.format must be rgb16x16-v1; update old config.yaml");
+  }
+  const cv::FileNode panel = required(uart, "panel");
+  config.uart.panel.brightness = read_u32(panel, "brightness");
+  if (config.uart.panel.brightness == 0 || config.uart.panel.brightness > 255) {
+    throw std::runtime_error("uart.panel.brightness must be in 1..255");
+  }
+  const cv::FileNode positions = required(panel, "positions");
+  if (!positions.isSeq() || positions.size() != 4) {
+    throw std::runtime_error("uart.panel.positions must contain four [x,y] pairs");
+  }
+  for (int i = 0; i < 4; ++i) {
+    const auto origin = positions[i];
+    if (!origin.isSeq() || origin.size() != 2) {
+      throw std::runtime_error("uart.panel.positions entries must be [x,y] pairs");
+    }
+    config.uart.panel.x[i] = as_u32(origin[0], "uart.panel.positions.x");
+    config.uart.panel.y[i] = as_u32(origin[1], "uart.panel.positions.y");
+    if (!config.uart.panel.fits_quadrant(i)) {
+      throw std::runtime_error("5x7 glyph must fit its quadrant at uart.panel.positions[" +
+                               std::to_string(i) + "]");
+    }
+  }
 
   const cv::FileNode ack = required(uart, "ack");
-  config.uart.ack_required = static_cast<int>(required(ack, "required")) != 0;
-  config.uart.ack_success_hex =
-      static_cast<std::string>(required(ack, "success_hex"));
+  const auto ack_required = read_u32(ack, "required");
+  if (ack_required > 1) throw std::runtime_error("uart.ack.required must be 0 or 1");
+  config.uart.ack_required = ack_required == 1;
   config.uart.ack_timeout_ms = read_u32(ack, "timeout_ms");
 
-  const cv::FileNode door = required(uart, "door");
-  config.uart.door_open_command_hex =
-      static_cast<std::string>(required(door, "open_command_hex"));
-  config.uart.notes = static_cast<std::string>(required(uart, "notes"));
+  const cv::FileNode door = input["door"];
+  if (!door.empty()) {
+    const auto enabled = read_u32(door, "enabled");
+    if (enabled > 1) throw std::runtime_error("door.enabled must be 0 or 1");
+    config.door.enabled = enabled == 1;
+    config.door.open_angle_tenths = read_u32(door, "open_angle_tenths");
+    config.door.close_angle_tenths = read_u32(door, "close_angle_tenths");
+    config.door.hold_ms = read_u32(door, "hold_ms");
+    if (config.door.open_angle_tenths > 1800 || config.door.close_angle_tenths > 1800 ||
+        config.door.open_angle_tenths == config.door.close_angle_tenths ||
+        config.door.hold_ms == 0) {
+      throw std::runtime_error("door angles must be distinct and in 0..1800; hold_ms must be positive");
+    }
+  }
 
   if (config.frame_rate != 30) {
     throw std::runtime_error("competition.frame_rate must be 30");
@@ -113,30 +128,13 @@ JudgeConfig load_config(const std::string& path) {
   if (config.board_response_delay_ms > 10000) {
     throw std::runtime_error("board.response_delay_ms must be between 0 and 10000");
   }
-  if (config.uart.digit_values_hex.size() != 10) {
-    throw std::runtime_error("uart.protocol.digit_values_hex must contain 10 values");
-  }
-  if (config.uart.position_values_hex.size() != 4) {
-    throw std::runtime_error("uart.protocol.position_values_hex must contain 4 values");
-  }
-  const auto has_empty_value = [](const std::vector<std::string>& values) {
-    return std::any_of(values.begin(), values.end(),
-                       [](const std::string& value) { return value.empty(); });
-  };
   if (config.uart.protocol_ready &&
       (config.uart.device.empty() || config.uart.baud_rate == 0 ||
        config.uart.data_bits == 0 || config.uart.parity.empty() ||
        config.uart.stop_bits <= 0.0 || config.uart.flow_control.empty() ||
-       config.uart.byte_order.empty() ||
-       config.uart.board_command_hex_template.empty() ||
-       config.uart.color_red_hex.empty() || config.uart.color_blue_hex.empty() ||
-       has_empty_value(config.uart.digit_values_hex) ||
-       has_empty_value(config.uart.position_values_hex) ||
-       config.uart.checksum.empty() ||
-       (config.uart.ack_required &&
-        (config.uart.ack_success_hex.empty() ||
-         config.uart.ack_timeout_ms == 0)))) {
-    throw std::runtime_error("uart protocol_ready is true but required fields are empty");
+       !config.uart.ack_required || config.uart.ack_timeout_ms == 0 ||
+       config.uart.write_timeout_ms == 0)) {
+    throw std::runtime_error("UART pixel protocol requires port settings, ack.required: 1 and positive ACK/write timeouts");
   }
   return config;
 }
