@@ -89,7 +89,7 @@ void verify_cli(const std::filesystem::path& root, const std::string& config, bo
       "--runtime-dir", (root / ("cli-runtime" + suffix)).string(), "--shm-name",
       "/judge_preview_cli_" + std::to_string(::getpid()), "--max-frames", "120",
       "--prediction-timeout-ms", "0", "--seed", "123"};
-  if (dynamic_board) arguments.push_back("--dynamic-board");
+  if (!dynamic_board) arguments.push_back("--fixed-board");
   std::vector<char*> argv;
   for (auto& argument : arguments) argv.push_back(argument.data());
   QTimer timer;

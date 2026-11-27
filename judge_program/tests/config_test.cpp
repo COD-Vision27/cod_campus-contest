@@ -14,6 +14,7 @@ int main(int argc, char** argv) {
   assert(default_config.state_min_seconds == 2.0);
   assert(default_config.state_max_seconds == 3.0);
   assert(default_config.board_controller == "uart");
+  assert(default_config.dynamic_board);
   assert(default_config.board_response_delay_ms == 200);
   assert(default_config.uart.protocol_ready);
   assert(default_config.uart.device == "/dev/ttyACM0");
@@ -24,7 +25,7 @@ int main(int argc, char** argv) {
   assert(default_config.door.enabled);
   assert(default_config.door.open_angle_tenths == 900);
   assert(default_config.door.close_angle_tenths == 0);
-  assert(default_config.door.hold_ms == 15000);
+  assert(default_config.door.hold_ms == 240000);
   assert((default_config.uart.panel.x == std::array<std::uint32_t, 4>{1, 9, 1, 9}));
   assert((default_config.uart.panel.y == std::array<std::uint32_t, 4>{0, 0, 8, 8}));
 
@@ -62,6 +63,7 @@ uart:
   assert(config.state_min_seconds == 2.0);
   assert(config.state_max_seconds == 3.0);
   assert(config.board_controller == "console");
+  assert(!config.dynamic_board);
   assert(config.board_response_delay_ms == 0);
   assert(!config.uart.protocol_ready);
   assert(!config.door.enabled);

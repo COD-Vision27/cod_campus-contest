@@ -43,7 +43,7 @@ struct DoorConfig {
   bool enabled = false;
   std::uint32_t open_angle_tenths = 900;
   std::uint32_t close_angle_tenths = 0;
-  std::uint32_t hold_ms = 15000;
+  std::uint32_t hold_ms = 240000;
 };
 
 struct JudgeConfig {
@@ -51,6 +51,7 @@ struct JudgeConfig {
   double state_min_seconds = 2.0;
   double state_max_seconds = 3.0;
   std::string board_controller = "console";
+  bool dynamic_board = false;
   // Time for the physical board to refresh after a successful command write.
   std::uint32_t board_response_delay_ms = 200;
   UartConfig uart;

@@ -1,3 +1,7 @@
 {
-    "cmake.sourceDirectory": "${workspaceFolder}/hikrobot_camera_extracted"
+    "cmake.sourceDirectory": "${workspaceFolder}/judge_program",
+    "cmake.buildDirectory": "${workspaceFolder}/judge_program/build-hik",
+    "cmake.configureSettings": {
+        "ENABLE_HIKROBOT": true
+    }
 }

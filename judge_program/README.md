@@ -109,13 +109,15 @@ judge_program/
 
 当前默认配置把状态保持时间设为 2.0 至 3.0 秒。裁判启动时按 30 FPS 换算成 60 至 90 帧并打印换算结果。修改 YAML 后要重启裁判才会生效。
 
+`board.dynamic_board: 1` 启用整板移动与分段变字号，裁判和串口测试工具共用此设置。设为 `0` 可固定在四象限。旧配置缺少该字段时沿用固定象限。命令行 `--dynamic-board` 和 `--fixed-board` 可以临时覆盖。
+
 `board.response_delay_ms` 是灯板物理响应等待时间，默认 200ms。每次 UART 命令收到成功应答后，裁判先等待该时间，再接受相机帧作为新状态的第一帧；等待期间的旧帧不会发布或评分。若实物灯板切换较慢，可在 `config.yaml` 中增大该值，范围为 0 至 10000ms。命令行 `--board-response-delay-ms N` 可用于单次覆盖。`console` 控制器没有物理灯板，不会执行这段等待。
 
 图像源会在未传入 `--source` 时自动选择：`uart.protocol_ready: 1` 使用 `hikrobot`，`uart.protocol_ready: 0` 使用 `synthetic`。后一种模式还会自动切换为 `console` 灯板控制器，不访问串口。启动日志会打印最终的 `image_source=hikrobot` 或 `image_source=synthetic`。命令行显式参数优先。
 
 裁判使用 `serial_move_test.py` 的 0–9 七段 5×7 字模，在 16×16 灯板上生成逐灯图像。默认亮度 64，`uart.panel.positions` 中的字模左上角按左上、右上、左下、右下依次为 `[1,0]`、`[9,0]`、`[1,8]`、`[9,8]`。同一象限内的坐标可以调整，字模必须完整落在该象限。
 
-每次更换显示状态，从 256 颗灯珠中均匀抽取两个不同的位置并各翻转一次。原来亮的灯珠熄灭，原来灭的按当前数字的颜色和亮度点亮。两点保持到下一次换状态，重发复用原帧。相同 `--seed` 可复现真值序列与噪点序列，两个序列独立抽样。真值仍是翻转前的颜色和数字。终端 `noise_indices` 为从 0 起算的灯珠索引，行、列分别为 `index / 16` 和 `index % 16`。
+每次更换显示状态，裁判先排除会让点阵与其他数字的完整字模重合的灯珠组合，例如把 6 补成 8 的两点，再从其余组合中均匀抽取一对。原来亮的灯珠熄灭，原来灭的按当前数字的颜色和亮度点亮。两点保持到下一次换状态，重发复用原帧。相同 `--seed` 可复现真值序列与噪点序列，两者使用各自的随机数生成器。真值取翻转前的颜色和数字。终端 `noise_indices` 为从 0 起算的灯珠索引，行、列分别为 `index / 16` 和 `index % 16`。
 
 线上负载按行优先排列，每颗灯三个字节 R、G、B。LEN 与 CRC 均以小端发送，CRC-16/CCITT-FALSE 覆盖 LEN、TYPE 和负载。格式如下。
 
@@ -190,11 +192,11 @@ ARM64 将 `amd64` 改为 `arm64`。
 ./build-hik/board_uart_test
 ```
 
-它读取 `config.yaml`，默认向 `/dev/ttyACM0` 发送 8 个状态，间隔 2.5 秒。红色数字 0/1/2/3 依次出现在左上/右上/左下/右下，随后是蓝色数字 4/5/6/7。每个状态恰好翻转两颗灯珠，并打印噪点索引、776 字节报文和 ACK。全部通过时打印 `PASS`，结束后保留最后一个显示状态。该工具只需灯板，无需相机、选手程序或评分。
+它读取 `config.yaml`，默认在 `/dev/ttyACM0` 上展示 8 段移动数字，每段 2.5 秒。红蓝交替，数字按 0–9 循环。终端打印字模坐标、字号、噪点索引和 ACK。全部通过时打印 `PASS`，结束后保留最后一帧。该工具只需灯板，无需相机、选手程序或评分。
 
 ```bash
 # 只发送第一个状态：红色 0，左上象限
-./build-hik/board_uart_test --count 1
+./build-hik/board_uart_test --fixed-board --count 1
 
 # 指定设备、配置和显示间隔
 ./build-hik/board_uart_test --config config.yaml --device /dev/ttyACM0 --interval-ms 3000
@@ -205,7 +207,7 @@ ARM64 将 `amd64` 改为 `arm64`。
 
 普通版构建也提供 `./build/board_uart_test`。从其他目录运行时应通过 `--config` 指定配置文件路径。实机工具要求 `uart.protocol_ready: 1`，`--dry-run` 不受该限制。
 
-加上 `--dynamic-board` 可独立演示整板移动与变字号。`--count` 此时是展示段数，`--interval-ms` 是每段时长。红蓝交替，数字按 0–9 循环。下列第一条命令只打印像素有变化的报文，第二条使用匹配新版固件的实体灯板。
+可用 `--dynamic-board` 显式开启整板移动与变字号。`--count` 是展示段数，`--interval-ms` 是每段时长。动态模式的 `--dry-run` 只打印段首及后续像素有变化的报文。固定象限模式依次显示红色 0–3 和蓝色 4–7，并打印完整 TX 报文。
 
 ```bash
 ./build-hik/board_uart_test --dynamic-board --dry-run --count 2 --seed 123
@@ -236,9 +238,18 @@ chmod +x /absolute/path/to/contestant_program
   --board-controller console --source synthetic --max-frames 300 --seed 123
 ```
 
-`run_match.sh` 先启动裁判，等共享内存出现后再启动选手程序。它把答案路径作为选手程序的第一个命令行参数。如果选手程序还需其他参数，可使用一个包装脚本转发。
+`run_match.sh` 先启动裁判，等共享内存分配完成后再启动选手程序。它把答案文件的绝对路径作为选手程序的第一个命令行参数。如果选手程序还需其他参数，可用包装脚本转发。选手程序若在联调中报错退出，脚本会显示退出码并停止裁判。
+
+选手程序默认从 `judge_program/` 启动。若程序通过相对路径加载 `templates/` 或模型文件，可用 `CONTESTANT_CWD` 指定包含这些资源的目录，例如：
+
+```bash
+CONTESTANT_CWD=./contestant_program \
+  ./scripts/run_match.sh ./contestant_program/build/contestant_example --source hikrobot
+```
 
 未设置 `JUDGE_BIN` 时，脚本优先使用支持海康相机的 `build-hik/vision_judge`；如果该文件不存在或不可执行，才回退到 `build/vision_judge`。也可以通过 `JUDGE_BIN=/path/to/vision_judge` 明确指定裁判版本。
+
+更新裁判后，在 `judge_program/` 下执行 `cmake --build build-hik --target vision_judge board_uart_test`，即可更新默认联调使用的裁判和串口测试工具。单独编译 `build/` 或运行 `build_contestant.sh` 会输出到各自的构建目录。联合启动时检查首行的 `judge executable:` 路径，再确认裁判日志里的 `board_display=dynamic`。
 
 海康版本：
 
@@ -266,7 +277,7 @@ JUDGE_BIN=./build-hik/vision_judge \
   --source synthetic --max-frames 300 --seed 123
 ```
 
-默认合成源是原来的 640×480 BGR 彩色方板和白色数字。加 `--dynamic-board` 后，合成源显示与串口发送内容对应的 16×16 黑底红蓝圆灯珠。
+动态模式的 640×480 BGR 合成图显示与串口发送内容对应的 16×16 黑底红蓝圆灯珠。使用 `--fixed-board` 时显示原来的彩色方板和白色数字。
 
 ### 海康相机
 
@@ -374,7 +385,7 @@ ffprobe -v error -count_frames -select_streams v:0 \
 
 ### 7.2 整板移动与变字号
 
-`--dynamic-board` 是演示与联调选项。默认比赛模式沿用四象限。动态模式每段沿用原有 60–90 个发布帧，段首抽取字号，可选 5×7、6×8、8×11、10×14。字模按最近邻放大，沿双轴正弦轨迹逐格移动，始终完整落在 16×16 内。每段抽取的两个绝对灯珠位置保持固定，并与当前字形的亮灭做异或。评分真值仍是本段的颜色与数字。
+仓库配置默认开启整板移动，启动日志显示 `board_display=dynamic`。每段沿用原有 60–90 个发布帧，段首抽取字号，可选 5×7、6×8、8×11、10×14。字模按最近邻放大，沿双轴正弦轨迹逐格移动，始终完整落在 16×16 内。裁判按所选字号检查整板上所有可放下字模的位置，在每段固定两颗通过筛选的灯珠。评分真值取本段的颜色与数字。
 
 裁判按 30 FPS 取样运动位置。段首发送新状态，段内仅在像素变化时下发。每次发送都校验 ACK，配置中的 200 ms 稳定等待只在段首执行。运动时间随已发布的图像推进。使用串口的动态模式要求实时节奏。
 
@@ -410,7 +421,7 @@ demo=$(mktemp -d ./recordings/dynamic-hik.XXXXXX)
 | `--record-video PATH.avi` | 关闭 | 同步记录实际发布的 BGR 帧，AVI/MJPG、30 FPS，拒绝覆盖已有文件；见 7.1 |
 | `--record-preview DIR` | 关闭 | 实时显示，Start/R 开始、Stop/S 停止，支持分段；与 `--record-video` 互斥；见 7.1 |
 | `--board-controller` | 配置值（当前为 `uart`） | 覆盖为 `uart` 或 `console` |
-| `--dynamic-board` | 关闭 | 开启 16×16 整板移动、分段变字号与黑底圆灯珠合成预览 |
+| `--dynamic-board` / `--fixed-board` | `board.dynamic_board`（当前为 `1`） | 启用 16×16 整板移动与分段变字号，或切换为固定四象限 |
 | `--state-min-frames` | YAML 换算 | 覆盖配置的最少帧数，仅建议测试时使用 |
 | `--state-max-frames` | YAML 换算 | 覆盖配置的最多帧数，仅建议测试时使用 |
 | `--board-response-delay-ms` | YAML 配置（200） | UART 命令后的灯板稳定等待时间 |
@@ -444,14 +455,14 @@ demo=$(mktemp -d ./recordings/dynamic-hik.XXXXXX)
 - 同一帧只采用第一个合法答案。
 - 超前、超时或格式错误的行不得分，并在结束摘要中计数。
 
-请求开门时向同目录 `commands.txt` 追加一行 `open` 并 flush。连续识别正确 900 帧可获得一次开门额度。使用 UART 且启用 `door` 时，裁判通过同一串口给新版固件发送舵机帧，收到成功应答后消耗一次额度并打印 `GRANTED`。默认开到 90°，从该应答起保持 15 秒，再发关门角度。舵机帧类型为 `0x02`，总长 10 字节，角度负载为小端整数，单位为 0.1°。舵机帧和灯板帧各自等待读完应答。ACK 确认板端接受目标角度，实际位置需实机观察。
+请求开门时向同目录 `commands.txt` 追加一行 `open` 并 flush。连续识别正确 900 帧可获得一次开门额度。使用 UART 且启用 `door` 时，裁判通过同一串口给新版固件发送舵机帧，收到成功应答后消耗一次额度并打印 `GRANTED`。默认开到 90°，从该应答起保持 4 分钟，再发关门角度。舵机帧类型为 `0x02`，总长 10 字节，角度负载为小端整数，单位为 0.1°。舵机帧和灯板帧各自等待读完应答。ACK 确认板端接受目标角度，实际位置需实机观察。
 
 ```yaml
 door:
   enabled: 1
   open_angle_tenths: 900
   close_angle_tenths: 0
-  hold_ms: 15000
+  hold_ms: 240000
 ```
 
 关门角度暂设 0°，联机前按门的实际闭合位置核对 `close_angle_tenths`。无额度返回 `DENIED`。舵机仍处于开启计时且有剩余额度时返回 `BUSY`，原关门时刻和额度保持原值。开门应答失败返回 `ERROR`、保留额度并尝试关门。正常退出时，若已开启则提前发关门指令。串口断开、进程被强杀或板子掉电时，需实机确认门的位置。

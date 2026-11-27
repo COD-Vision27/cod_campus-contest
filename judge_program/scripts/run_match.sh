@@ -4,6 +4,7 @@ set -uo pipefail
 usage() {
   echo "Usage: $0 CONTESTANT_EXECUTABLE [vision_judge options...]" >&2
   echo "Set JUDGE_BIN to select another judge binary, for example build-hik/vision_judge." >&2
+  echo "Set CONTESTANT_CWD to the contestant's working directory for relative asset paths." >&2
 }
 
 if [[ $# -lt 1 ]]; then
@@ -20,6 +21,13 @@ fi
 contestant_executable=$(realpath "$contestant_input")
 
 project_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+contestant_cwd=$project_dir
+if [[ -n "${CONTESTANT_CWD:-}" ]]; then
+  if ! contestant_cwd=$(CDPATH= cd -- "$CONTESTANT_CWD" && pwd -P); then
+    echo "cannot use contestant working directory: $CONTESTANT_CWD" >&2
+    exit 2
+  fi
+fi
 if [[ -n "${JUDGE_BIN:-}" ]]; then
   judge_input=$JUDGE_BIN
 elif [[ -x "$project_dir/build-hik/vision_judge" ]]; then
@@ -61,11 +69,12 @@ trap 'exit 130' INT TERM
 cd "$project_dir"
 echo "judge executable: $judge_executable"
 echo "contestant executable: $contestant_executable"
+echo "contestant working directory: $contestant_cwd"
 "$judge_executable" "$@" --runtime-dir "$runtime_dir" &
 judge_pid=$!
 
 for _ in {1..100}; do
-  if [[ -e "$shm_path" ]]; then
+  if [[ -s "$shm_path" ]]; then
     break
   fi
   if ! kill -0 "$judge_pid" 2>/dev/null; then
@@ -75,17 +84,30 @@ for _ in {1..100}; do
   sleep 0.05
 done
 
-if [[ ! -e "$shm_path" ]]; then
-  echo "judge did not create $shm_name within 5 seconds" >&2
+if [[ ! -s "$shm_path" ]]; then
+  echo "judge did not initialize $shm_name within 5 seconds" >&2
   exit 1
 fi
 
-"$contestant_executable" "$prediction_path" &
+(cd -- "$contestant_cwd" && exec "$contestant_executable" "$prediction_path") &
 contestant_pid=$!
 
-set +e
+while kill -0 "$judge_pid" 2>/dev/null; do
+  if ! kill -0 "$contestant_pid" 2>/dev/null; then
+    wait "$contestant_pid"
+    contestant_status=$?
+    contestant_pid=
+    if ((contestant_status != 0)); then
+      echo "contestant exited with status $contestant_status; stopping the judge" >&2
+      exit "$contestant_status"
+    fi
+    echo "contestant exited while the judge is still running" >&2
+    break
+  fi
+  sleep 0.1
+done
+
 wait "$judge_pid"
 judge_status=$?
-set -e
 judge_pid=
 exit "$judge_status"

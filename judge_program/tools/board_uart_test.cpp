@@ -36,7 +36,7 @@ int main(int argc, char** argv) {
     std::uint32_t interval_ms = 2500;
     std::optional<std::uint32_t> seed;
     bool dry_run = false;
-    bool dynamic_board = false;
+    std::optional<bool> dynamic_board_override;
     for (int i = 1; i < argc; ++i) {
       const std::string arg = argv[i];
       if (arg == "--help") {
@@ -46,17 +46,18 @@ int main(int argc, char** argv) {
             << "  --count N           digit states to show (default 8, range 1..1000)\n"
             << "  --interval-ms N     hold time per digit state (default 2500)\n"
             << "  --dynamic-board     move digits and change size across the full panel\n"
+            << "  --fixed-board       display static digits in the four quadrants\n"
             << "  --seed N           reproduce the two flipped pixels per state\n"
             << "  --dry-run           print frames without opening the serial port\n"
-            << "Sequence: red 0..3 in TL/TR/BL/BR, then blue 4..7 in TL/TR/BL/BR.\n";
+            << "Display mode defaults to board.dynamic_board in the YAML configuration.\n";
         return 0;
       }
       if (arg == "--dry-run") {
         dry_run = true;
         continue;
       }
-      if (arg == "--dynamic-board") {
-        dynamic_board = true;
+      if (arg == "--dynamic-board" || arg == "--fixed-board") {
+        dynamic_board_override = arg == "--dynamic-board";
         continue;
       }
       if (arg != "--config" && arg != "--device" && arg != "--count" &&
@@ -74,6 +75,7 @@ int main(int argc, char** argv) {
       throw std::invalid_argument("count must be 1..1000 and interval-ms must be 0..10000");
     }
     auto config = judge::load_config(config_path);
+    const bool dynamic_board = dynamic_board_override.value_or(config.dynamic_board);
     if (!device.empty()) config.uart.device = device;
     if (!dry_run && !config.uart.protocol_ready) {
       throw std::runtime_error("hardware test requires uart.protocol_ready: 1; use --dry-run for software testing");
@@ -98,8 +100,8 @@ int main(int argc, char** argv) {
       const judge::BoardState state{static_cast<int>((dynamic_board ? i : i / 4) % 2),
                                    static_cast<int>(i % 10),
                                    static_cast<int>(i % 4)};
-      const auto flips = noise.next();
       if (dynamic_board) motion.next_state();
+      const auto flips = noise.next(config.uart.panel, state, dynamic_board ? &motion : nullptr);
       for (std::uint32_t step = 0; step < steps; ++step, ++frame_id) {
         const auto deadline = std::chrono::steady_clock::now() + tick;
         std::optional<judge::GlyphPlacement> glyph;

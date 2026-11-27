@@ -49,6 +49,12 @@ JudgeConfig load_config(const std::string& path) {
 
   const cv::FileNode board = required(input.root(), "board");
   config.board_controller = static_cast<std::string>(required(board, "controller"));
+  const cv::FileNode dynamic_board = board["dynamic_board"];
+  if (!dynamic_board.empty()) {
+    const auto enabled = as_u32(dynamic_board, "board.dynamic_board");
+    if (enabled > 1) throw std::runtime_error("board.dynamic_board must be 0 or 1");
+    config.dynamic_board = enabled == 1;
+  }
   const cv::FileNode response_delay = board["response_delay_ms"];
   if (!response_delay.empty()) {
     config.board_response_delay_ms = read_u32(board, "response_delay_ms");

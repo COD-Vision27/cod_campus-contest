@@ -29,7 +29,7 @@ frame_id,color,digit
 
 颜色只能是整数 `0`（红色）或 `1`（蓝色），数字为 `0..9`。灯板位置由裁判控制，选手不需要输出位置。
 
-输入图像为 `CV_8UC3`，通道按 **B、G、R** 排列：`pixel[0]` 是蓝色、`pixel[1]` 是绿色、`pixel[2]` 是红色，各通道范围 0..255。`src/main.cpp` 中已给出中心像素的取值示例。转 HSV 使用 `cv::COLOR_BGR2HSV`；模型要求 RGB 时才使用 `cv::COLOR_BGR2RGB`。通道编号与答案颜色编码（0 红/1 蓝）无关。
+输入图像为 `CV_8UC3`，通道按 **B、G、R** 排列：`pixel[0]` 是蓝色、`pixel[1]` 是绿色、`pixel[2]` 是红色，各通道范围 0..255。转 HSV 使用 `cv::COLOR_BGR2HSV`；模型要求 RGB 时才使用 `cv::COLOR_BGR2RGB`。通道编号与答案颜色编码（0 红/1 蓝）无关。
 
 共享内存协议定义在 `../include/judge/frame_protocol.hpp`。如果选手把工程复制到其他位置，应将该头文件复制到自己的工程，或在自己的 `CMakeLists.txt` 中设置：
 
@@ -40,15 +40,19 @@ cmake -S . -B build \
 
 ## 联调
 
+当前识别程序先从工作目录的 `templates/` 加载模板，再连接裁判。目录中需要数字 0–9 各至少一张 64×64 的 PNG，例如 `0.png` 或 `0_01.png`。将原始模板放在 `contestant_program/templates/`，从 `judge_program/` 执行以下命令。模板若存放在其他位置，将 `CONTESTANT_CWD` 指向 `templates/` 的上一级。
+
 ```bash
-./scripts/run_match.sh ./contestant_program/build/contestant_example \
+CONTESTANT_CWD=./contestant_program \
+  ./scripts/run_match.sh ./contestant_program/build/contestant_example \
   --board-controller console --source synthetic --max-frames 300 --seed 123
 ```
 
 上面是纯软件合成图联调。使用真实灯板和海康相机时，不要保留 `--source synthetic`，应执行：
 
 ```bash
-./scripts/run_match.sh ./contestant_program/build/contestant_example \
+CONTESTANT_CWD=./contestant_program \
+  ./scripts/run_match.sh ./contestant_program/build/contestant_example \
   --source hikrobot --max-frames 300 --seed 123
 ```
 

@@ -24,7 +24,7 @@ def check(condition, message):
 def command(root, name, *extra):
     return [
         JUDGE, "--config", CONFIG, "--source", "synthetic",
-        "--board-controller", "console", "--prediction-timeout-ms", "0",
+        "--board-controller", "console", "--fixed-board", "--prediction-timeout-ms", "0",
         "--runtime-dir", str(root / (name + "-runtime")),
         "--shm-name", "/judge_video_" + uuid.uuid4().hex, "--seed", "123",
         *map(str, extra),

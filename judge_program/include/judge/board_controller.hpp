@@ -44,7 +44,9 @@ class BoardNoise {
  public:
   // Separate generator keeps the seed reproducible without advancing BoardSequence's RNG.
   explicit BoardNoise(std::uint32_t seed) : random_(seed ^ 0x9e3779b9U) {}
-  NoisePixels next();
+  // A moving glyph keeps the same pair at every legal position for its size.
+  NoisePixels next(const PanelConfig& panel, const BoardState& state,
+                   const BoardMotion* motion = nullptr);
 
  private:
   std::mt19937 random_;
@@ -103,18 +105,15 @@ class BoardSequence {
   // one configured interval. Returns true when a command must be sent.
   bool update(std::uint64_t frame_id);
   const BoardState& current() const { return current_; }
-  const NoisePixels& noise() const { return noise_pixels_; }
   std::uint64_t next_change_frame() const { return next_change_frame_; }
 
  private:
   std::mt19937 random_;
-  BoardNoise noise_;
   std::uniform_int_distribution<std::uint32_t> duration_distribution_;
   std::uniform_int_distribution<int> color_distribution_{0, 1};
   std::uniform_int_distribution<int> digit_distribution_{0, 9};
   std::uniform_int_distribution<int> position_distribution_{0, 3};
   BoardState current_;
-  NoisePixels noise_pixels_{};
   std::uint64_t next_change_frame_ = 0;
   bool initialized_ = false;
 };

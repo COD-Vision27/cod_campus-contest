@@ -1,6 +1,7 @@
 #include "judge/board_controller.hpp"
 
 #include <algorithm>
+#include <bitset>
 #include <cerrno>
 #include <chrono>
 #include <cmath>
@@ -12,6 +13,7 @@
 #include <stdexcept>
 #include <termios.h>
 #include <unistd.h>
+#include <vector>
 
 namespace {
 
@@ -39,6 +41,61 @@ constexpr std::uint8_t kDigits[10][judge::PanelConfig::glyph_height] = {
     {0x1f, 0x11, 0x11, 0x1f, 0x11, 0x11, 0x1f},
     {0x1f, 0x11, 0x11, 0x1f, 0x01, 0x01, 0x1f},
 };
+
+using GlyphMask = std::bitset<judge::kPanelPixels>;
+
+GlyphMask glyph_mask(int digit, const judge::GlyphPlacement& glyph) {
+  const auto [x, y, width, height] = glyph;
+  constexpr int side = judge::PanelConfig::side;
+  if (width <= 0 || height <= 0 || width > side || height > side ||
+      x < 0 || y < 0 || x > side - width || y > side - height) {
+    throw std::invalid_argument("glyph must fit inside the LED panel");
+  }
+  GlyphMask mask;
+  for (int row = 0; row < height; ++row) {
+    // Sample at LED centers, matching the reference script's glyph_src_index().
+    const int src_row = (2 * row + 1) * judge::PanelConfig::glyph_height / (2 * height);
+    for (int col = 0; col < width; ++col) {
+      const int src_col = (2 * col + 1) * judge::PanelConfig::glyph_width / (2 * width);
+      if (kDigits[digit][src_row] & (0x10 >> src_col)) {
+        mask.set((y + row) * side + x + col);
+      }
+    }
+  }
+  return mask;
+}
+
+judge::GlyphPlacement quadrant_glyph(const judge::PanelConfig& panel, int position) {
+  if (position < 0 || position > 3 || !panel.fits_quadrant(position)) {
+    throw std::invalid_argument("invalid quadrant glyph origin");
+  }
+  return {static_cast<int>(panel.x[position]), static_cast<int>(panel.y[position]),
+          judge::PanelConfig::glyph_width, judge::PanelConfig::glyph_height};
+}
+
+template <typename Function>
+void for_each_origin(int width, int height, Function visit) {
+  for (int y = 0; y <= judge::PanelConfig::side - height; ++y) {
+    for (int x = 0; x <= judge::PanelConfig::side - width; ++x) {
+      visit(judge::GlyphPlacement{x, y, width, height});
+    }
+  }
+}
+
+const auto& clean_glyphs() {
+  static const auto masks = [] {
+    std::array<std::vector<GlyphMask>, 10> result;
+    for (int digit = 0; digit < 10; ++digit) {
+      for (const auto& [width, height] : kGlyphSizes) {
+        for_each_origin(width, height, [&](auto glyph) {
+          result[digit].push_back(glyph_mask(digit, glyph));
+        });
+      }
+    }
+    return result;
+  }();
+  return masks;
+}
 
 std::uint16_t crc16(const std::uint8_t* data, std::size_t size) {
   std::uint16_t crc = 0xffff;
@@ -139,11 +196,55 @@ GlyphPlacement BoardMotion::at(double elapsed_seconds) const {
           width, height};
 }
 
-NoisePixels BoardNoise::next() {
-  const int first = std::uniform_int_distribution<int>(0, kPanelPixels - 1)(random_);
-  int second = std::uniform_int_distribution<int>(0, kPanelPixels - 2)(random_);
-  if (second >= first) ++second;
-  return {first, second};
+NoisePixels BoardNoise::next(const PanelConfig& panel, const BoardState& state,
+                            const BoardMotion* motion) {
+  if (state.digit < 0 || state.digit > 9) throw std::invalid_argument("invalid digit");
+  const auto& clean_by_digit = clean_glyphs();
+  std::array<GlyphMask, kPanelPixels> forbidden_pairs{};
+  const auto forbid_collisions = [&](const GlyphPlacement& placement) {
+    const auto clean = glyph_mask(state.digit, placement);
+    for (int digit = 0; digit < 10; ++digit) {
+      if (digit == state.digit) continue;
+      for (const auto& other : clean_by_digit[digit]) {
+        const auto difference = clean ^ other;
+        // Two distinct flips can produce this glyph only at distance two.
+        if (difference.count() != 2) continue;
+        int first = -1;
+        for (int led = 0; led < kPanelPixels; ++led) {
+          if (!difference[led]) continue;
+          if (first < 0) {
+            first = led;
+          } else {
+            forbidden_pairs[first].set(led);
+            break;
+          }
+        }
+      }
+    }
+  };
+  if (motion) {
+    const auto size = motion->at(0);
+    for_each_origin(size.width, size.height, forbid_collisions);
+  } else {
+    forbid_collisions(quadrant_glyph(panel, state.position));
+  }
+
+  constexpr int pair_count = kPanelPixels * (kPanelPixels - 1) / 2;
+  int allowed = pair_count;
+  for (const auto& row : forbidden_pairs) allowed -= static_cast<int>(row.count());
+  if (allowed == 0) throw std::runtime_error("no safe two-pixel noise pair");
+  int choice = std::uniform_int_distribution<int>(0, allowed - 1)(random_);
+  for (int first = 0; first < kPanelPixels; ++first) {
+    const int count = kPanelPixels - first - 1 - static_cast<int>(forbidden_pairs[first].count());
+    if (choice >= count) {
+      choice -= count;
+      continue;
+    }
+    for (int second = first + 1; second < kPanelPixels; ++second) {
+      if (!forbidden_pairs[first][second] && choice-- == 0) return {first, second};
+    }
+  }
+  throw std::logic_error("safe noise pair count mismatch");
 }
 
 BoardImage render_board(const PanelConfig& panel, const BoardState& state,
@@ -152,40 +253,21 @@ BoardImage render_board(const PanelConfig& panel, const BoardState& state,
       state.position < 0 || state.position > 3) {
     throw std::invalid_argument("invalid board state");
   }
-  if (panel.brightness == 0 || panel.brightness > 255 ||
-      (!placement && !panel.fits_quadrant(state.position))) {
-    throw std::invalid_argument("invalid panel brightness or glyph origin");
+  if (panel.brightness == 0 || panel.brightness > 255) {
+    throw std::invalid_argument("invalid panel brightness");
   }
   if (noise[0] == noise[1] || noise[0] < 0 || noise[0] >= kPanelPixels ||
       noise[1] < 0 || noise[1] >= kPanelPixels) {
     throw std::invalid_argument("expected two distinct noise pixels on the panel");
   }
-  const auto glyph = placement.value_or(GlyphPlacement{
-      static_cast<int>(panel.x[state.position]), static_cast<int>(panel.y[state.position]),
-      PanelConfig::glyph_width, PanelConfig::glyph_height});
-  const auto [x, y, width, height] = glyph;
-  if (width <= 0 || height <= 0 || width > PanelConfig::side || height > PanelConfig::side ||
-      x < 0 || y < 0 || x > PanelConfig::side - width || y > PanelConfig::side - height) {
-    throw std::invalid_argument("glyph must fit inside the LED panel");
-  }
+  const auto glyph = placement ? *placement : quadrant_glyph(panel, state.position);
   BoardImage image{glyph, noise, {}};
   const int channel = state.color == 0 ? 0 : 2;  // Wire order is RGB.
   const auto brightness = static_cast<std::uint8_t>(panel.brightness);
-  for (int row = 0; row < height; ++row) {
-    // Nearest-neighbor sampling at LED centers, matching glyph_src_index().
-    const int src_row = (2 * row + 1) * PanelConfig::glyph_height / (2 * height);
-    for (int col = 0; col < width; ++col) {
-      const int src_col = (2 * col + 1) * PanelConfig::glyph_width / (2 * width);
-      if (kDigits[state.digit][src_row] & (0x10 >> src_col)) {
-        const auto index = (y + row) * PanelConfig::side + x + col;
-        image.pixels[index * 3 + channel] = brightness;
-      }
-    }
-  }
-  for (const int index : noise) {
-    // The other two channels are already zero, so this toggles the whole LED.
-    auto& value = image.pixels[index * 3 + channel];
-    value = value == 0 ? brightness : 0;
+  auto mask = glyph_mask(state.digit, glyph);
+  for (const int index : noise) mask.flip(index);
+  for (int index = 0; index < kPanelPixels; ++index) {
+    if (mask[index]) image.pixels[index * 3 + channel] = brightness;
   }
   return image;
 }
@@ -337,7 +419,7 @@ bool UartBoardController::set_servo_angle(std::uint32_t angle_tenths) {
 
 BoardSequence::BoardSequence(std::uint32_t minimum_frames,
                              std::uint32_t maximum_frames, std::uint32_t seed)
-    : random_(seed), noise_(seed), duration_distribution_(minimum_frames, maximum_frames) {
+    : random_(seed), duration_distribution_(minimum_frames, maximum_frames) {
   if (minimum_frames == 0 || minimum_frames > maximum_frames) {
     throw std::invalid_argument("invalid board state frame range");
   }
@@ -354,7 +436,6 @@ bool BoardSequence::update(std::uint64_t frame_id) {
   } while (initialized_ && next.digit == current_.digit);
 
   current_ = std::move(next);
-  noise_pixels_ = noise_.next();
   initialized_ = true;
   next_change_frame_ = frame_id + duration_distribution_(random_);
   return true;

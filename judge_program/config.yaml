@@ -10,7 +10,9 @@ competition:
 
 board:
   controller: "uart"
-  # Wait after each successful command before accepting a frame as the new state.
+  # 1: move and resize digits across the full panel. 0: fixed quadrants.
+  dynamic_board: 1
+  # Wait after sending a new display state before accepting its first frame.
   # Increase this value if the physical panel visibly changes slowly.
   response_delay_ms: 200
 
@@ -47,4 +49,4 @@ door:
   enabled: 1
   open_angle_tenths: 900
   close_angle_tenths: 0
-  hold_ms: 15000
+  hold_ms: 240000

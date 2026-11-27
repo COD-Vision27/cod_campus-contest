@@ -62,6 +62,7 @@ struct Options {
   bool state_min_frames_overridden = false;
   bool state_max_frames_overridden = false;
   bool board_response_delay_overridden = false;
+  bool dynamic_board_overridden = false;
   bool dynamic_board = false;
   bool realtime = true;
 };
@@ -121,7 +122,10 @@ Options parse_options(int argc, char** argv) {
       options.board_response_delay_ms = std::stoul(next_value(i, argc, argv));
       options.board_response_delay_overridden = true;
     }
-    else if (arg == "--dynamic-board") options.dynamic_board = true;
+    else if (arg == "--dynamic-board" || arg == "--fixed-board") {
+      options.dynamic_board = arg == "--dynamic-board";
+      options.dynamic_board_overridden = true;
+    }
     else if (arg == "--no-realtime") options.realtime = false;
     else if (arg == "--help") {
       std::cout
@@ -133,6 +137,7 @@ Options parse_options(int argc, char** argv) {
           << "  --record-preview DIR         preview with Start/R, Stop/S and Esc controls\n"
           << "  --board-controller uart|console override configured board adapter\n"
           << "  --dynamic-board              move and resize digits across the full LED panel\n"
+          << "  --fixed-board                use fixed quadrants instead of moving digits\n"
           << "  --state-min-frames N         override configured minimum duration\n"
           << "  --state-max-frames N         override configured maximum duration\n"
           << "  --board-response-delay-ms N wait after a board command\n"
@@ -169,6 +174,7 @@ void apply_config(Options& options, const judge::JudgeConfig& config) {
   if (!options.board_controller_overridden) {
     options.board_controller = config.board_controller;
   }
+  if (!options.dynamic_board_overridden) options.dynamic_board = config.dynamic_board;
   // A config with no verified UART is intentionally usable on a development
   // machine: default to the console adapter and synthetic frames. Explicit
   // command-line choices still take precedence for advanced diagnostics.
@@ -216,7 +222,7 @@ void apply_config(Options& options, const judge::JudgeConfig& config) {
         options.config_path);
   }
   if (options.dynamic_board && options.board_controller == "uart" && !options.realtime) {
-    throw std::invalid_argument("--dynamic-board with UART requires real-time pacing");
+    throw std::invalid_argument("dynamic board mode with UART requires real-time pacing");
   }
   if (options.board_controller != "console") {
     if (options.board_controller != "uart") {
@@ -538,6 +544,8 @@ int main(int argc, char** argv) {
     judge::BoardSequence board_sequence(options.state_min_frames,
                                         options.state_max_frames, seed);
     judge::BoardMotion motion(seed);
+    judge::BoardNoise noise(seed);
+    judge::NoisePixels flips{};
     judge::BoardImage displayed{};
     Runtime runtime(options, config.door, door_uart);
     active_runtime = &runtime;
@@ -577,15 +585,19 @@ int main(int argc, char** argv) {
         next_frame_time = std::max(next_frame_time, Clock::now());
       }
       const bool state_changed = board_sequence.update(frame_id);
+      if (state_changed) {
+        if (options.dynamic_board) motion.next_state();
+        flips = noise.next(config.uart.panel, board_sequence.current(),
+                           options.dynamic_board ? &motion : nullptr);
+      }
       Clock::time_point command_ready_at{};
       if (state_changed || options.dynamic_board) {
         std::optional<judge::GlyphPlacement> glyph;
         if (options.dynamic_board) {
-          if (state_changed) motion.next_state();
           glyph = motion.at(static_cast<double>(frame_id) / options.fps);
         }
         auto image = judge::render_board(config.uart.panel, board_sequence.current(),
-                                         board_sequence.noise(), glyph);
+                                         flips, glyph);
         if (state_changed || image.pixels != displayed.pixels) {
           if (!board_controller->apply(board_sequence.current(), frame_id, image)) {
             throw std::runtime_error("board command failed before frame " +
