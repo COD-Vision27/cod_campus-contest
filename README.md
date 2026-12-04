@@ -52,7 +52,7 @@ ctest --test-dir build --output-on-failure
 ./build/vision_judge --board-controller console --source synthetic --max-frames 10 --seed 123
 ```
 
-默认读取 `judge_program/config.yaml`。每场运行 4 分钟，终端在结束时输出一行成绩。灯板状态在 30 FPS 下分别保持 60 至 90 帧。UART 命令收到成功应答后默认等待 `board.response_delay_ms=200` 毫秒，再发布新状态帧。联调时可加 `--verbose` 查看灯板命令和逐帧结果。
+默认读取 `judge_program/config.yaml`。每场运行 4 分钟，终端实时显示逐帧判定并在结束时输出成绩。灯板状态在 30 FPS 下分别保持 60 至 90 帧。UART 命令收到成功应答后默认等待 `board.response_delay_ms=200` 毫秒，再发布新状态帧。联调时加 `--verbose` 可查看灯板命令。
 
 未显式传入 `--source` 时，`uart.protocol_ready: 1` 会使用海康相机，`uart.protocol_ready: 0` 会自动使用无串口的 `console + synthetic` 软件联调模式。使用 `--verbose` 可在启动日志中检查 `image_source=`。
 

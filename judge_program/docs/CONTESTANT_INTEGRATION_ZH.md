@@ -244,7 +244,7 @@ JUDGE_BIN="$PWD/build-hik/vision_judge" \
   --vid-pid 2bdf:0001
 ```
 
-联调时可加 `--verbose`，确认启动日志为 `image_source=hikrobot`。运行正式比赛时，默认只在结束后显示成绩汇总。软件测试命令里的 `--source synthetic` 是显式覆盖，实机联调时应删除或改成 `--source hikrobot`。
+联调时可加 `--verbose`，确认启动日志为 `image_source=hikrobot`。默认实时显示逐帧判定，结束时输出成绩汇总。软件测试命令里的 `--source synthetic` 是显式覆盖，实机联调时应删除或改成 `--source hikrobot`。
 
 脚本固定使用 `judge_program/runtime`，并完成：
 

@@ -66,6 +66,7 @@ struct Options {
   bool dynamic_board = false;
   bool realtime = true;
   bool verbose = false;
+  bool quiet = false;
 };
 
 std::string next_value(int& index, int argc, char** argv) {
@@ -128,7 +129,10 @@ Options parse_options(int argc, char** argv) {
       options.dynamic_board_overridden = true;
     }
     else if (arg == "--no-realtime") options.realtime = false;
-    else if (arg == "--verbose") options.verbose = true;
+    else if (arg == "--verbose" || arg == "--quiet") {
+      options.verbose = arg == "--verbose";
+      options.quiet = arg == "--quiet";
+    }
     else if (arg == "--help") {
       std::cout
           << "Usage: vision_judge [options]\n"
@@ -148,7 +152,8 @@ Options parse_options(int argc, char** argv) {
           << "  --shm-name NAME              POSIX shared memory name\n"
           << "  --fps 30                     fixed competition frame rate\n"
           << "  --max-frames N               optional early stop before the match time limit\n"
-          << "  --verbose                    print setup, board commands and per-frame results\n"
+          << "  --verbose                    also print setup and board commands\n"
+          << "  --quiet                      print only the final result and errors\n"
           << "  --prediction-timeout-ms N    answer deadline per frame\n"
           << "  --vid-pid HEX:HEX            optional HikRobot selector\n"
           << "  --exposure-ms N --gain N     temporary overrides; omitted/-1 preserves camera settings\n"
@@ -360,6 +365,19 @@ struct PendingFrame {
   Clock::time_point deadline;
 };
 
+void prepare_runtime_files(const std::string& directory) {
+  std::filesystem::create_directories(directory);
+  for (const char* name : {"predictions.csv", "commands.txt"}) {
+    const auto path = std::filesystem::path(directory) / name;
+    // Start with empty channels before publishing the shared-memory name.
+    std::ofstream file(path, std::ios::trunc);
+    file.close();
+    if (!file) throw std::runtime_error("cannot initialize runtime file: " + path.string());
+  }
+  std::filesystem::remove(std::filesystem::path(directory) / "results.csv");
+  std::filesystem::remove(std::filesystem::path(directory) / "door_events.csv");
+}
+
 class Runtime {
  public:
   Runtime(const Options& options, const judge::DoorConfig& door_config,
@@ -370,15 +388,7 @@ class Runtime {
         publisher_(options.shm_name, judge::kDefaultMaxFrameBytes),
         door_config_(door_config),
         door_uart_(door_uart),
-        match_deadline_(match_deadline) {
-    std::filesystem::create_directories(options_.runtime_dir);
-    // The judge must never consume answers or commands left by an earlier run.
-    std::ofstream(options_.runtime_dir + "/predictions.csv", std::ios::trunc).close();
-    std::ofstream(options_.runtime_dir + "/commands.txt", std::ios::trunc).close();
-    // Remove result files produced by older versions.
-    std::filesystem::remove(options_.runtime_dir + "/results.csv");
-    std::filesystem::remove(options_.runtime_dir + "/door_events.csv");
-  }
+        match_deadline_(match_deadline) {}
 
   ~Runtime() {
     if (door_close_at_) {
@@ -400,7 +410,7 @@ class Runtime {
       throw std::runtime_error("door close command was not acknowledged");
     }
     door_close_at_.reset();
-    if (options_.verbose) std::cout << "[door servo] action=close ack=OK\n" << std::flush;
+    if (!options_.quiet) std::cout << "[door servo] action=close ack=OK\n" << std::flush;
   }
 
   void publish(std::uint64_t id, Clock::time_point timestamp, const cv::Mat& image,
@@ -440,6 +450,7 @@ class Runtime {
   }
 
   const judge::Scorer& scorer() const { return scorer_; }
+  std::uint64_t answered_frames() const { return answered_frames_; }
   std::uint64_t malformed_lines() const { return predictions_.malformed_lines(); }
   std::uint64_t out_of_range_lines() const { return predictions_.out_of_range_lines(); }
 
@@ -448,8 +459,9 @@ class Runtime {
                 const std::optional<judge::BoardState>& prediction) {
     const bool correct = prediction && prediction->color == frame.truth.color &&
                          prediction->digit == frame.truth.digit;
+    if (prediction) ++answered_frames_;
     const auto update = scorer_.record(correct);
-    if (!options_.verbose) return;
+    if (options_.quiet) return;
     std::cout << "[frame " << frame.id << "] truth=" << frame.truth.color << '/'
               << frame.truth.digit << " answer=";
     if (prediction) {
@@ -496,7 +508,7 @@ class Runtime {
           }
         }
       }
-      if (options_.verbose) {
+      if (!options_.quiet) {
         std::cout << "[door " << door_request_index_++ << "] result=" << result
                   << " remaining_credits=" << scorer_.door_credits() << '\n'
                   << std::flush;
@@ -511,6 +523,7 @@ class Runtime {
   judge::FramePublisher publisher_;
   judge::Scorer scorer_;
   std::deque<PendingFrame> pending_;
+  std::uint64_t answered_frames_ = 0;
   std::uint64_t door_request_index_ = 0;
   judge::DoorConfig door_config_;
   judge::UartBoardController* door_uart_;
@@ -566,6 +579,7 @@ int main(int argc, char** argv) {
     judge::BoardNoise noise(seed);
     judge::NoisePixels flips{};
     judge::BoardImage displayed{};
+    prepare_runtime_files(options.runtime_dir);
     Runtime runtime(options, config.door, door_uart, match_deadline);
     active_runtime = &runtime;
     if (options.verbose) {
@@ -680,6 +694,8 @@ int main(int argc, char** argv) {
     const auto& scorer = runtime.scorer();
     std::cout << "finished frames=" << frame_id << " points=" << scorer.points()
               << " correct_frames=" << scorer.correct_frames()
+              << " answered_frames=" << runtime.answered_frames()
+              << " missing_frames=" << frame_id - runtime.answered_frames()
               << " door_credits_earned=" << scorer.door_credits_earned()
               << " door_credits_used=" << scorer.door_credits_used()
               << " door_credits=" << scorer.door_credits()

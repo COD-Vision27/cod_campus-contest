@@ -29,7 +29,7 @@ position = 0..3
 - 任意连续 60 帧的滑动窗口中至少 50 帧颜色和数字都正确，获得 1 分。
 - 已得分的 60 帧整体消耗，不与后续得分窗口重叠；未达标窗口每次滑动 1 帧。
 - 任意连续 450 帧（30 FPS 下为 15 秒）中至少 430 帧正确，获得 1 次开门机会。错误、缺失和超时答案合计允许 20 帧。两个获得机会的窗口互不重叠，未达标的窗口逐帧滑动。
-- 每场按实际时间运行 4 分钟，结束时默认只输出最终结果。
+- 每场按实际时间运行 4 分钟，终端实时显示逐帧判定，结束时输出汇总。
 
 位置仅由裁判控制，用来指定数字出现的象限。选手不输出位置，位置也不参与答案比较。
 选手每帧只返回 `frame_id,color,digit`，颜色为整数 `0`（红色）或 `1`（蓝色）。
@@ -53,7 +53,7 @@ BoardSequence -- 颜色/数字/位置 --> BoardController::apply()
                          runtime/predictions.csv
                                       |
                                       v
-                         逐帧评分 → 结束时汇总
+                         实时终端对比 → 结束时汇总
 ```
 
 `predictions.csv` 是运行期间的选手答案通道，不是赛后报告。裁判不生成 `results.csv` 或 `door_events.csv`。
@@ -449,7 +449,8 @@ demo=$(mktemp -d ./recordings/dynamic-hik.XXXXXX)
 | `--shm-name NAME` | `/school_vision_frame` | POSIX 共享内存名 |
 | `--fps` | `30` | 规则按帧定义，固定只允许 30 |
 | `--max-frames N` | `0` | 正数为联调时的额外结束条件。默认按比赛时间或图像源结束 |
-| `--verbose` | 关闭 | 联调时显示启动信息、灯板指令、逐帧评分和开门结果 |
+| `--verbose` | 关闭 | 额外显示启动信息、串口指令和选手标准输出 |
+| `--quiet` | 关闭 | 仅输出最终汇总及错误 |
 | `--prediction-timeout-ms N` | `500` | 每帧等待答案的最长时间 |
 | `--vid-pid HEX:HEX` | 空 | 海康 USB 设备选择，空值选第一台 |
 | `--exposure-ms N` | `-1`（沿用相机） | 正数临时覆盖曝光毫秒，正常退出后恢复 |
@@ -487,19 +488,19 @@ door:
   hold_ms: 240000
 ```
 
-使用 `--verbose` 时，终端显示开门结果。成功为 `GRANTED`，额度用尽为 `DENIED`，门仍处于开启状态且有剩余额度时为 `BUSY`，开门应答失败为 `ERROR`。失败或被拒绝的请求保留剩余额度，门已开启时原关门时刻保持不变。开门应答失败时裁判会尝试关门。串口断开、进程被强杀或板子掉电时，需实机确认门的位置。
+终端默认显示开门结果。成功为 `GRANTED`，额度用尽为 `DENIED`，门仍处于开启状态且有剩余额度时为 `BUSY`，开门应答失败为 `ERROR`。失败或被拒绝的请求保留剩余额度，门已开启时原关门时刻保持不变。开门应答失败时裁判会尝试关门。串口断开、进程被强杀或板子掉电时，需实机确认门的位置。
 
 使用 `--board-controller console`、设置 `door.enabled: 0` 或使用没有 `door` 段的旧配置时，仅处理逻辑开门额度。实体门需要支持 `0x02` 的新版固件。
 
 ## 10. 终端输出
 
-正式运行默认只在结束时输出一行汇总。联调脚本也默认隐藏选手程序的标准输出。裁判与选手的错误报错仍显示在终端。
+终端默认随评分输出真值、选手答案、正误、当前得分和开门额度。例如 `truth=1/7 answer=1/1 result=WRONG` 表示蓝色 7 被识别成蓝色 1。`answer=MISSING` 表示结算该帧时没有可采纳的答案。加 `--quiet` 可只显示结束汇总和错误。加 `--verbose` 可额外查看串口指令和选手标准输出。
 
 ```text
-finished frames=7100 points=100 correct_frames=6800 door_credits_earned=8 door_credits_used=1 door_credits=7 malformed_predictions=0 early_or_late_predictions=0 time_limit_reached=yes seed=123
+finished frames=7100 points=100 correct_frames=6800 answered_frames=6950 missing_frames=150 door_credits_earned=8 door_credits_used=1 door_credits=7 malformed_predictions=0 early_or_late_predictions=0 time_limit_reached=yes seed=123
 ```
 
-`door_credits_earned` 是累计获得的开门次数，`door_credits_used` 是已消耗次数，`door_credits` 是剩余次数。`time_limit_reached=yes` 表示达到比赛时限。使用 `--verbose` 可查看每帧真值、答案和判定，以及得分窗口细节。裁判不生成比赛结果 CSV。
+`answered_frames` 是裁判采纳了有效答案的帧数，包含答错的帧。`missing_frames` 是结算时没有可采纳答案的帧数，`correct_frames` 是颜色与数字都正确的帧数。`door_credits_earned`、`door_credits_used` 和 `door_credits` 分别是累计获得、累计使用和剩余次数字段。`time_limit_reached=yes` 表示达到比赛时限。裁判不生成比赛结果 CSV。
 
 ## 11. 正式比赛检查
 

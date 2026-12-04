@@ -1,6 +1,6 @@
-# 选手程序模板
+# 参考选手程序
 
-这个目录是选手识别程序的独立工程。选手可以直接修改 `src/main.cpp`，也可以把自己的多个源文件、OpenCV 模块、海康相机封装和其他依赖放进这里，并按自己的需要重写 `CMakeLists.txt`。
+这个独立工程包含当前选手程序 `src/main.cpp`。程序从共享内存复制 BGR 图像，定位数字和识别红蓝颜色，再用 `digit_cnn.onnx` 分类数字。
 
 ## 构建
 
@@ -21,7 +21,7 @@ cmake --build ./contestant_program/build -j"$(nproc)"
 
 ## 接口约定
 
-裁判先创建 POSIX 共享内存 `/school_vision_frame`，选手程序读取其中的稳定 BGR8 图像。裁判启动脚本会把答案文件路径作为选手程序的第一个参数传入。每处理一帧，追加并 flush 一行：
+裁判先创建 POSIX 共享内存 `/school_vision_frame`，选手程序读取其中的稳定 BGR8 图像。裁判启动脚本会把答案文件路径作为选手程序的第一个参数传入。选手提交时追加并 flush 一行：
 
 ```text
 frame_id,color,digit
@@ -40,20 +40,22 @@ cmake -S . -B build \
 
 ## 联调
 
-当前识别程序先从工作目录的 `templates/` 加载模板，再连接裁判。目录中需要数字 0–9 各至少一张 64×64 的 PNG，例如 `0.png` 或 `0_01.png`。将原始模板放在 `contestant_program/templates/`，从 `judge_program/` 执行以下命令。模板若存放在其他位置，将 `CONTESTANT_CWD` 指向 `templates/` 的上一级。
+在 `judge_program/` 下可用合成点阵检查共享内存和答案通信。可通过 `DIGIT_ONNX` 指定模型路径：
 
 ```bash
-CONTESTANT_CWD=./contestant_program \
+DIGIT_ONNX="$PWD/digit_cnn.onnx" \
   ./scripts/run_match.sh ./contestant_program/build/contestant_example \
   --board-controller console --source synthetic --max-frames 300 --seed 123
 ```
 
-上面是纯软件合成图联调。使用真实灯板和海康相机时，不要保留 `--source synthetic`，应执行：
+使用海康相机和灯板联调时：
 
 ```bash
-CONTESTANT_CWD=./contestant_program \
+DIGIT_ONNX="$PWD/digit_cnn.onnx" \
   ./scripts/run_match.sh ./contestant_program/build/contestant_example \
-  --source hikrobot --max-frames 300 --seed 123
+  --source hikrobot --vid-pid 2bdf:0001 --max-frames 300 --seed 123
 ```
 
 当 `config.yaml` 中 `uart.protocol_ready: 1` 时，省略 `--source hikrobot` 也会默认选择海康相机。联调时加 `--verbose` 可核对启动日志显示 `image_source=hikrobot`。
+
+最终汇总中的 `answered_frames` 是裁判成功采纳答案的帧数，`missing_frames` 是缺失的帧数。逐帧日志里 `answer=1/7 result=WRONG` 表示已收到答案，判定错误。

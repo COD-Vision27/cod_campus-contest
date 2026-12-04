@@ -41,16 +41,18 @@ if [[ ! -x "$judge_input" ]]; then
 fi
 judge_executable=$(realpath "$judge_input")
 runtime_dir="$project_dir/runtime"
-prediction_path="$runtime_dir/predictions.csv"
 shm_name=/school_vision_frame
 verbose=0
 judge_args=("$@")
 for ((i = 0; i < ${#judge_args[@]}; ++i)); do
   if [[ "${judge_args[$i]}" == "--shm-name" && $((i + 1)) -lt ${#judge_args[@]} ]]; then
-    shm_name=${judge_args[$((i + 1))]}
-  fi
-  if [[ "${judge_args[$i]}" == "--verbose" ]]; then
+    shm_name=${judge_args[$((++i))]}
+  elif [[ "${judge_args[$i]}" == "--runtime-dir" && $((i + 1)) -lt ${#judge_args[@]} ]]; then
+    runtime_dir=${judge_args[$((++i))]}
+  elif [[ "${judge_args[$i]}" == "--verbose" ]]; then
     verbose=1
+  elif [[ "${judge_args[$i]}" == "--quiet" ]]; then
+    verbose=0
   fi
 done
 shm_path="/dev/shm/${shm_name#/}"
@@ -70,11 +72,14 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
-cd "$project_dir"
+cd -- "$project_dir" || exit 1
+runtime_dir=$(realpath -m -- "$runtime_dir") || exit 1
+prediction_path="$runtime_dir/predictions.csv"
 if ((verbose)); then
   echo "judge executable: $judge_executable"
   echo "contestant executable: $contestant_executable"
   echo "contestant working directory: $contestant_cwd"
+  echo "predictions file: $prediction_path"
 fi
 "$judge_executable" "$@" --runtime-dir "$runtime_dir" &
 judge_pid=$!

@@ -129,13 +129,18 @@ def main():
                           "--video", root / "nonexistent-input.avi",
                           "--record-video", no_frames), expected=1)
         check("no frames recorded" in log and not no_frames.exists(), log)
-        log = run(command(root, "disabled", "--max-frames", 3, "--no-realtime", verbose=False))
+        log = run(command(root, "live", "--max-frames", 3, "--no-realtime", verbose=False))
+        check(len(re.findall(r"^\[frame \d+\] truth=[01]/\d answer=MISSING result=WRONG", log, re.M)) == 3,
+              log)
+        check(len(log.splitlines()) == 4 and log.splitlines()[-1].startswith("finished frames=3 "), log)
+        log = run(command(root, "quiet", "--max-frames", 3, "--no-realtime", "--quiet"))
         check(log.startswith("finished frames=3 ") and len(log.splitlines()) == 1, log)
+        check("answered_frames=0 missing_frames=3" in log, log)
         quick_config = root / "short-match.yaml"
         quick_config.write_text(Path(CONFIG).read_text().replace("duration_seconds: 240", "duration_seconds: 1"))
         started = time.monotonic()
         log = run(command(root, "timer", "--config", quick_config,
-                          "--prediction-timeout-ms", 5000, verbose=False))
+                          "--prediction-timeout-ms", 5000, "--quiet", verbose=False))
         elapsed = time.monotonic() - started
         check(0.9 <= elapsed < 4, f"match ran for {elapsed:.3f}s\n{log}")
         check(log.startswith("finished frames=") and len(log.splitlines()) == 1, log)
