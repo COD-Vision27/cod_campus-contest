@@ -12,8 +12,8 @@
 
 namespace judge {
 
-VideoRecorder::VideoRecorder(const std::filesystem::path& path, double fps)
-    : path_(std::filesystem::absolute(path)), fps_(fps) {
+VideoRecorder::VideoRecorder(const std::filesystem::path& path, double fps, bool verbose)
+    : path_(std::filesystem::absolute(path)), fps_(fps), verbose_(verbose) {
   if (path.empty() || path.extension() != ".avi" || path.filename() == ".avi") {
     throw std::invalid_argument("--record-video requires a new .avi file (MJPG codec)");
   }
@@ -31,8 +31,10 @@ VideoRecorder::VideoRecorder(const std::filesystem::path& path, double fps)
     throw std::system_error(errno, std::generic_category(),
         "cannot create recording (existing files are never overwritten): " + path_.string());
   }
-  std::cout << "[video] enabled path=" << path_ << " codec=MJPG fps=" << fps_
-            << " waiting_for_first_frame\n" << std::flush;
+  if (verbose_) {
+    std::cout << "[video] enabled path=" << path_ << " codec=MJPG fps=" << fps_
+              << " waiting_for_first_frame\n" << std::flush;
+  }
 }
 
 VideoRecorder::~VideoRecorder() {
@@ -65,8 +67,10 @@ void VideoRecorder::write(const cv::Mat& bgr) {
         throw std::runtime_error("cannot open AVI/MJPG encoder for " + path_.string() +
             "; check OpenCV video backend, codec availability and output permissions");
       }
-      std::cout << "[video] started path=" << path_ << " size=" << bgr.cols << 'x'
-                << bgr.rows << " pixel_format=BGR8\n" << std::flush;
+      if (verbose_) {
+        std::cout << "[video] started path=" << path_ << " size=" << bgr.cols << 'x'
+                  << bgr.rows << " pixel_format=BGR8\n" << std::flush;
+      }
     }
     writer_.write(bgr);
     ++frames_;
@@ -117,8 +121,10 @@ void VideoRecorder::finish() {
   }
   close_reservation();
   finished_ = true;
-  std::cout << "[video] saved path=" << path_ << " frames=" << frames_
-            << " fps=" << fps_ << '\n' << std::flush;
+  if (verbose_) {
+    std::cout << "[video] saved path=" << path_ << " frames=" << frames_
+              << " fps=" << fps_ << '\n' << std::flush;
+  }
 }
 
 }  // namespace judge

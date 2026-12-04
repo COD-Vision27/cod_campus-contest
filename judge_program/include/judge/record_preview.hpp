@@ -18,7 +18,7 @@ namespace judge {
 class RecordPreview {
  public:
   static constexpr const char* kWindowName = "Judge camera - recording preview";
-  explicit RecordPreview(const std::filesystem::path& directory, double fps);
+  explicit RecordPreview(const std::filesystem::path& directory, double fps, bool verbose = true);
   ~RecordPreview();
   RecordPreview(const RecordPreview&) = delete;
   RecordPreview& operator=(const RecordPreview&) = delete;
@@ -38,6 +38,7 @@ class RecordPreview {
 
   std::filesystem::path directory_;
   double fps_;
+  bool verbose_;
   std::unique_ptr<VideoRecorder> recorder_;
   std::filesystem::path current_path_;
   std::string status_ = "PREVIEW ONLY - press Start or R to record";

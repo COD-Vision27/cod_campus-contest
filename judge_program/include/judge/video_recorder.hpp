@@ -12,7 +12,7 @@ namespace judge {
 // judge. Reserves a new file exclusively; opens the encoder on the first frame.
 class VideoRecorder {
  public:
-  explicit VideoRecorder(const std::filesystem::path& path, double fps);
+  explicit VideoRecorder(const std::filesystem::path& path, double fps, bool verbose = true);
   ~VideoRecorder();
   VideoRecorder(const VideoRecorder&) = delete;
   VideoRecorder& operator=(const VideoRecorder&) = delete;
@@ -28,6 +28,7 @@ class VideoRecorder {
 
   std::filesystem::path path_;
   double fps_;
+  bool verbose_;
   int reservation_fd_ = -1;
   cv::VideoWriter writer_;
   cv::Size frame_size_;

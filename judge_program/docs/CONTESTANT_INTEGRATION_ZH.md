@@ -7,7 +7,7 @@
 1. 从 POSIX 共享内存读取裁判发布的 BGR 图像和 `frame_id`。
 2. 对图像执行颜色和数字识别。
 3. 在答案截止前将 `frame_id,color,digit` 追加到指定文件。
-4. 获得开门机会后，需要开门时向命令文件追加 `open`。
+4. 获得开门机会后，需要开门时向命令文件追加 `open\n` 并 flush。
 
 选手程序不负责：
 
@@ -206,11 +206,13 @@ frame_id,color,digit
 - 同一 `frame_id` 的第一个答案有效，后续不能更改。
 - 提前猜测未来帧和截止后补交都会被拒绝。
 
-开门请求写入与 `predictions.csv` 同目录的 `commands.txt`：
+开门请求追加写入与 `predictions.csv` 同目录的 `commands.txt`。每个请求是一行以换行结尾的 `open`，写入后 flush。
 
 ```text
 open
 ```
+
+连续 450 帧内至少 430 帧识别正确即可获得一次开门额度。使用 UART 舵机时，裁判在开赛前先发送 90° 关门指令并等待成功应答。裁判检查剩余额度，有额度且门已关闭时才发送 180° 开门指令，收到成功应答后扣除一次。请求被拒绝或开门应答失败时，剩余额度保持原值。门已打开时，保持时间到期或比赛结束会触发 90° 关门。
 
 ## 8. 使用启动脚本
 
@@ -242,7 +244,7 @@ JUDGE_BIN="$PWD/build-hik/vision_judge" \
   --vid-pid 2bdf:0001
 ```
 
-启动日志必须显示 `image_source=hikrobot`。软件测试命令里的 `--source synthetic` 是显式覆盖，实机联调时必须删除或改成 `--source hikrobot`。
+联调时可加 `--verbose`，确认启动日志为 `image_source=hikrobot`。运行正式比赛时，默认只在结束后显示成绩汇总。软件测试命令里的 `--source synthetic` 是显式覆盖，实机联调时应删除或改成 `--source hikrobot`。
 
 脚本固定使用 `judge_program/runtime`，并完成：
 

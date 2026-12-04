@@ -40,24 +40,32 @@ int main() {
   {
     judge::Scorer scorer;
     judge::ScoreUpdate update;
-    for (int i = 0; i < 900; ++i) update = scorer.record(true);
-    assert(scorer.points() == 15);
+    // Exactly twenty errors, including the last frame, are allowed.
+    for (int i = 0; i < 449; ++i) scorer.record(i < 430);
+    assert(scorer.door_credits() == 0);
+    update = scorer.record(false);
     assert(scorer.door_credits() == 1);
     assert(update.door_credit_awarded);
+    assert(scorer.correct_frames() == 430);
 
-    for (int i = 0; i < 900; ++i) update = scorer.record(true);
-    assert(scorer.points() == 30);
+    // No subsequent window may reuse any of those 450 frames.
+    for (int i = 0; i < 449; ++i) scorer.record(true);
+    assert(scorer.door_credits() == 1);
+    update = scorer.record(true);
     assert(scorer.door_credits() == 2);
     assert(update.door_credit_awarded);
     assert(scorer.use_door_credit());
     assert(scorer.use_door_credit());
     assert(!scorer.use_door_credit());
+    assert(scorer.door_credits_earned() == 2);
+    assert(scorer.door_credits_used() == 2);
   }
   {
     judge::Scorer scorer;
-    for (int i = 0; i < 899; ++i) scorer.record(true);
-    scorer.record(false);
-    for (int i = 0; i < 899; ++i) scorer.record(true);
+    // Twenty-one errors fail. The award is possible once the oldest error
+    // slides out, without restarting the entire window.
+    for (int i = 0; i < 21; ++i) scorer.record(false);
+    for (int i = 0; i < 429; ++i) scorer.record(true);
     assert(scorer.door_credits() == 0);
     scorer.record(true);
     assert(scorer.door_credits() == 1);

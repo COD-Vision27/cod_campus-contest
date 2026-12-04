@@ -56,4 +56,4 @@ CONTESTANT_CWD=./contestant_program \
   --source hikrobot --max-frames 300 --seed 123
 ```
 
-当 `config.yaml` 中 `uart.protocol_ready: 1` 时，省略 `--source hikrobot` 也会默认选择海康相机。启动后必须检查裁判日志包含 `image_source=hikrobot`；如果显示 `image_source=synthetic`，说明命令行仍显式选择了合成图。
+当 `config.yaml` 中 `uart.protocol_ready: 1` 时，省略 `--source hikrobot` 也会默认选择海康相机。联调时加 `--verbose` 可核对启动日志显示 `image_source=hikrobot`。

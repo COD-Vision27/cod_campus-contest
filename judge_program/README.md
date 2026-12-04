@@ -28,7 +28,8 @@ position = 0..3
 - 转换时先调用 `BoardController::apply()`，成功后才采集新状态的第一帧。时间戳早于命令完成时刻的相机缓存帧会被丢弃，该命令就是后续发布帧的真值。
 - 任意连续 60 帧的滑动窗口中至少 50 帧颜色和数字都正确，获得 1 分。
 - 已得分的 60 帧整体消耗，不与后续得分窗口重叠；未达标窗口每次滑动 1 帧。
-- 连续 900 帧（30 秒）颜色和数字都正确获得 1 次开门机会，一帧错误即重置连续计数。
+- 任意连续 450 帧（30 FPS 下为 15 秒）中至少 430 帧正确，获得 1 次开门机会。错误、缺失和超时答案合计允许 20 帧。两个获得机会的窗口互不重叠，未达标的窗口逐帧滑动。
+- 每场按实际时间运行 4 分钟，结束时默认只输出最终结果。
 
 位置仅由裁判控制，用来指定数字出现的象限。选手不输出位置，位置也不参与答案比较。
 选手每帧只返回 `frame_id,color,digit`，颜色为整数 `0`（红色）或 `1`（蓝色）。
@@ -52,7 +53,7 @@ BoardSequence -- 颜色/数字/位置 --> BoardController::apply()
                          runtime/predictions.csv
                                       |
                                       v
-                         终端实时对比与评分
+                         逐帧评分 → 结束时汇总
 ```
 
 `predictions.csv` 是运行期间的选手答案通道，不是赛后报告。裁判不生成 `results.csv` 或 `door_events.csv`。
@@ -107,13 +108,15 @@ judge_program/
 /path/to/vision_judge --config /path/to/judge_program/config.yaml [其他参数]
 ```
 
-当前默认配置把状态保持时间设为 2.0 至 3.0 秒。裁判启动时按 30 FPS 换算成 60 至 90 帧并打印换算结果。修改 YAML 后要重启裁判才会生效。
+当前默认配置把状态保持时间设为 2.0 至 3.0 秒，按 30 FPS 换算为 60 至 90 帧。使用 `--verbose` 可查看启动时的换算结果。修改 YAML 后要重启裁判才会生效。
+
+`competition.duration_seconds` 默认是 `240`。计时从裁判准备取图并开始本场运行时起算，等待相机帧和灯板稳定的时间也计入。到时停止发布新帧和受理开门请求，结算已经发布的帧，关闭仍处于开启状态的门，再输出汇总。旧配置缺少该字段时仍使用 240 秒。
 
 `board.dynamic_board: 1` 启用整板移动与分段变字号，裁判和串口测试工具共用此设置。设为 `0` 可固定在四象限。旧配置缺少该字段时沿用固定象限。命令行 `--dynamic-board` 和 `--fixed-board` 可以临时覆盖。
 
 `board.response_delay_ms` 是灯板物理响应等待时间，默认 200ms。每次 UART 命令收到成功应答后，裁判先等待该时间，再接受相机帧作为新状态的第一帧；等待期间的旧帧不会发布或评分。若实物灯板切换较慢，可在 `config.yaml` 中增大该值，范围为 0 至 10000ms。命令行 `--board-response-delay-ms N` 可用于单次覆盖。`console` 控制器没有物理灯板，不会执行这段等待。
 
-图像源会在未传入 `--source` 时自动选择：`uart.protocol_ready: 1` 使用 `hikrobot`，`uart.protocol_ready: 0` 使用 `synthetic`。后一种模式还会自动切换为 `console` 灯板控制器，不访问串口。启动日志会打印最终的 `image_source=hikrobot` 或 `image_source=synthetic`。命令行显式参数优先。
+图像源会在未传入 `--source` 时自动选择：`uart.protocol_ready: 1` 使用 `hikrobot`，`uart.protocol_ready: 0` 使用 `synthetic`。后一种模式还会自动切换为 `console` 灯板控制器，不访问串口。加 `--verbose` 可在启动日志中查看最终的 `image_source=`。命令行显式参数优先。
 
 裁判使用 `serial_move_test.py` 的 0–9 七段 5×7 字模，在 16×16 灯板上生成逐灯图像。默认亮度 64，`uart.panel.positions` 中的字模左上角按左上、右上、左下、右下依次为 `[1,0]`、`[9,0]`、`[1,8]`、`[9,8]`。同一象限内的坐标可以调整，字模必须完整落在该象限。
 
@@ -249,7 +252,7 @@ CONTESTANT_CWD=./contestant_program \
 
 未设置 `JUDGE_BIN` 时，脚本优先使用支持海康相机的 `build-hik/vision_judge`；如果该文件不存在或不可执行，才回退到 `build/vision_judge`。也可以通过 `JUDGE_BIN=/path/to/vision_judge` 明确指定裁判版本。
 
-更新裁判后，在 `judge_program/` 下执行 `cmake --build build-hik --target vision_judge board_uart_test`，即可更新默认联调使用的裁判和串口测试工具。单独编译 `build/` 或运行 `build_contestant.sh` 会输出到各自的构建目录。联合启动时检查首行的 `judge executable:` 路径，再确认裁判日志里的 `board_display=dynamic`。
+更新裁判后，在 `judge_program/` 下执行 `cmake --build build-hik --target vision_judge board_uart_test`，即可更新默认联调使用的裁判和串口测试工具。单独编译 `build/` 或运行 `build_contestant.sh` 会输出到各自的构建目录。联合启动时加 `--verbose` 可核对 `judge executable:` 路径和裁判日志里的 `board_display=dynamic`。
 
 海康版本：
 
@@ -378,14 +381,14 @@ ffprobe -v error -count_frames -select_streams v:0 \
 - 自动模式在启动时独占创建新文件，已有普通文件、软链接或目录一律拒绝，不会覆盖。输出路径无效或无创建权限时，在启动相机/串口之前报错。交互模式启动仅检查输出目录已存在，创建文件/权限检查推迟到点击开始且收到有效帧时；错误在界面和终端可见。
 - 编码器在第一张有效 BGR 帧到达后按实际尺寸初始化。自动模式如果只出现 `waiting_for_first_frame`，不能据此认为已开始录像；无帧时退出会报告 `no frames recorded`、返回非零状态并移除空占位文件。交互模式未开始或等待帧时退出，不创建空录像，也不会因未开始而报错。
 - 保存时不缩放、不裁剪、不转换 BGR/RGB 顺序。为避免编码器悄悄裁边，录像要求宽高均为偶数；非 BGR8 帧、尺寸变化或编码失败会明确报错。自动模式中止程序并封装已有帧；交互模式停止该段、保留实时预览和错误提示。预览画面的显示缩放不改变共享内存或录像原图。
-- 到达 `--max-frames`、视频输入结束、Ctrl+C（SIGINT）和正常 SIGTERM 都会关闭编码器、写完 AVI 索引并打印已录帧数。SIGKILL、崩溃、断电及磁盘故障无法保证视频完整；遇到错误请检查终端，不要仅根据文件存在判断成功。
+- 比赛到时、达到 `--max-frames`、视频输入结束、Ctrl+C（SIGINT）和正常 SIGTERM 都会关闭编码器并写完 AVI 索引。加 `--verbose` 可查看已录帧数。SIGKILL、崩溃、断电及磁盘故障无法保证视频完整；遇到错误请检查终端，不要仅根据文件存在判断成功。
 - **这是同步写盘的调试功能**，编码和磁盘速度会影响主循环，未验证性能时正式比赛应关闭。录像按每帧 1/30 秒播放，不补帧，也不记录真实时间间隔；取图卡顿、灯板等待或 `--no-realtime` 下的视频时长不一定等于运行的墙上时间。MJPG 为有损压缩，回放像素可能有少量颜色误差。
 
 开发验证：`video_recorder_test` 使用 OpenCV 读回检查尺寸和 BGR；若有 Python 3、`ffmpeg` 与 `ffprobe`，CMake 还会注册 `video_recording_integration_test`。若安装了 Qt5 Widgets/Test 开发包，会额外注册 `record_preview_test`，在 offscreen HighGUI 中实际注入缩放后鼠标点击、R/S/Esc 和窗口关闭事件，并驱动真实裁判主循环的合成源，检查分段、空档排除、旧文件保留、录像不含 UI 及 SIGINT/SIGTERM 保存。Qt5 仅用于可选测试，不给生产界面增加新的框架依赖。所有测试均使用独立临时目录，不访问相机或串口。
 
 ### 7.2 整板移动与变字号
 
-仓库配置默认开启整板移动，启动日志显示 `board_display=dynamic`。每段沿用原有 60–90 个发布帧，段首抽取字号，可选 5×7、6×8、8×11、10×14。字模按最近邻放大，沿双轴正弦轨迹逐格移动，始终完整落在 16×16 内。裁判按所选字号检查整板上所有可放下字模的位置，在每段固定两颗通过筛选的灯珠。评分真值取本段的颜色与数字。
+仓库配置默认开启整板移动，使用 `--verbose` 时启动日志显示 `board_display=dynamic`。每段沿用原有 60–90 个发布帧，段首抽取字号，可选 5×7、6×8、8×11、10×14。字模按最近邻放大，沿双轴正弦轨迹逐格移动，始终完整落在 16×16 内。裁判按所选字号检查整板上所有可放下字模的位置，在每段固定两颗通过筛选的灯珠。评分真值取本段的颜色与数字。
 
 裁判按 30 FPS 取样运动位置。段首发送新状态，段内仅在像素变化时下发。每次发送都校验 ACK，配置中的 200 ms 稳定等待只在段首执行。运动时间随已发布的图像推进。使用串口的动态模式要求实时节奏。
 
@@ -425,11 +428,12 @@ demo=$(mktemp -d ./recordings/dynamic-hik.XXXXXX)
 | `--state-min-frames` | YAML 换算 | 覆盖配置的最少帧数，仅建议测试时使用 |
 | `--state-max-frames` | YAML 换算 | 覆盖配置的最多帧数，仅建议测试时使用 |
 | `--board-response-delay-ms` | YAML 配置（200） | UART 命令后的灯板稳定等待时间 |
-| `--seed N` | 随机 | 固定随机序列；启动时总会打印实际 seed |
+| `--seed N` | 随机 | 固定随机序列，结束汇总会打印实际 seed |
 | `--runtime-dir DIR` | `runtime` | 答案和命令通道目录 |
 | `--shm-name NAME` | `/school_vision_frame` | POSIX 共享内存名 |
 | `--fps` | `30` | 规则按帧定义，固定只允许 30 |
-| `--max-frames N` | `0` | `0` 表示运行到图像源结束 |
+| `--max-frames N` | `0` | 正数为联调时的额外结束条件。默认按比赛时间或图像源结束 |
+| `--verbose` | 关闭 | 联调时显示启动信息、灯板指令、逐帧评分和开门结果 |
 | `--prediction-timeout-ms N` | `500` | 每帧等待答案的最长时间 |
 | `--vid-pid HEX:HEX` | 空 | 海康 USB 设备选择，空值选第一台 |
 | `--exposure-ms N` | `-1`（沿用相机） | 正数临时覆盖曝光毫秒，正常退出后恢复 |
@@ -455,38 +459,40 @@ demo=$(mktemp -d ./recordings/dynamic-hik.XXXXXX)
 - 同一帧只采用第一个合法答案。
 - 超前、超时或格式错误的行不得分，并在结束摘要中计数。
 
-请求开门时向同目录 `commands.txt` 追加一行 `open` 并 flush。连续识别正确 900 帧可获得一次开门额度。使用 UART 且启用 `door` 时，裁判通过同一串口给新版固件发送舵机帧，收到成功应答后消耗一次额度并打印 `GRANTED`。默认开到 90°，从该应答起保持 4 分钟，再发关门角度。舵机帧类型为 `0x02`，总长 10 字节，角度负载为小端整数，单位为 0.1°。舵机帧和灯板帧各自等待读完应答。ACK 确认板端接受目标角度，实际位置需实机观察。
+请求开门时向同目录 `commands.txt` 追加 `open\n`，即一行以换行结尾的 `open`，并 flush。连续 450 帧内至少 430 帧识别正确即可获得一次开门额度。
+
+使用 UART 且启用 `door` 时，裁判启动后先发送 **90° 关门**指令，收到成功应答才开始比赛。裁判收到开门请求后检查剩余额度，有可用额度且门已关闭时发送 **180° 开门**指令，收到成功应答后消耗一次额度。舵机从应答起最多保持开启 4 分钟，比赛先结束时会提前发送 90° 关门指令。舵机帧类型为 `0x02`，总长 10 字节，角度负载为小端整数，单位为 0.1°。舵机帧和灯板帧各自等待读完应答。ACK 确认板端接受目标角度，实际位置需实机观察。
 
 ```yaml
 door:
   enabled: 1
-  open_angle_tenths: 900
-  close_angle_tenths: 0
+  open_angle_tenths: 1800
+  close_angle_tenths: 900
   hold_ms: 240000
 ```
 
-关门角度暂设 0°，联机前按门的实际闭合位置核对 `close_angle_tenths`。无额度返回 `DENIED`。舵机仍处于开启计时且有剩余额度时返回 `BUSY`，原关门时刻和额度保持原值。开门应答失败返回 `ERROR`、保留额度并尝试关门。正常退出时，若已开启则提前发关门指令。串口断开、进程被强杀或板子掉电时，需实机确认门的位置。
+使用 `--verbose` 时，终端显示开门结果。成功为 `GRANTED`，额度用尽为 `DENIED`，门仍处于开启状态且有剩余额度时为 `BUSY`，开门应答失败为 `ERROR`。失败或被拒绝的请求保留剩余额度，门已开启时原关门时刻保持不变。开门应答失败时裁判会尝试关门。串口断开、进程被强杀或板子掉电时，需实机确认门的位置。
 
 使用 `--board-controller console`、设置 `door.enabled: 0` 或使用没有 `door` 段的旧配置时，仅处理逻辑开门额度。实体门需要支持 `0x02` 的新版固件。
 
 ## 10. 终端输出
 
+正式运行默认只在结束时输出一行汇总。联调脚本也默认隐藏选手程序的标准输出。裁判与选手的错误报错仍显示在终端。
+
 ```text
-board_sequence_seed=123 color_map=0:red,1:blue position_map=0:top-left,1:top-right,2:bottom-left,3:bottom-right
-[board command] mode=console effective_frame=0 color=1 digit=7 position=1
-[frame 0] truth=1/7 answer=1/7 result=CORRECT points=0 consecutive_correct=1 door_credits=0
+finished frames=7100 points=100 correct_frames=6800 door_credits_earned=8 door_credits_used=1 door_credits=7 malformed_predictions=0 early_or_late_predictions=0 time_limit_reached=yes seed=123
 ```
 
-每帧显示真值、答案、正误、总分、连续正确帧和开门机会。得分帧还显示 `scoring_window` 和 `window_correct`。对比信息只输出到终端。
+`door_credits_earned` 是累计获得的开门次数，`door_credits_used` 是已消耗次数，`door_credits` 是剩余次数。`time_limit_reached=yes` 表示达到比赛时限。使用 `--verbose` 可查看每帧真值、答案和判定，以及得分窗口细节。裁判不生成比赛结果 CSV。
 
 ## 11. 正式比赛检查
 
-- 实机检查 UART 日志出现 `ack=OK frame_bytes=776`，然后确认灯板稳定等待时间和显示效果。
+- 联调时用 `--verbose` 检查 UART 日志出现 `ack=OK frame_bytes=776`，然后确认灯板稳定等待时间和显示效果。
 - 物理灯板 0/1/2/3 与相机图像左上/右上/左下/右下一致。
 - 已用红、蓝实物验证 Bayer 转 BGR 通道顺序。
 - 曝光、增益、焦距、白平衡和灯板位置已固定。
 - 选手程序在时限内输出三字段答案 `frame_id,color,digit`。
 - 使用默认实时 30 FPS，不使用 `--no-realtime`。
-- 保留裁判终端日志和启动时打印的 seed。
+- 保留终端最终汇总中的得分和 seed。
 
 共享内存 ABI、示例代码和排障见 `docs/CONTESTANT_INTEGRATION_ZH.md` 和顶层 `../裁判程序使用说明.md`。

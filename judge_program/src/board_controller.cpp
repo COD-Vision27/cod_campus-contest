@@ -286,6 +286,7 @@ ServoPacket encode_servo_command(std::uint32_t angle_tenths) {
 bool ConsoleBoardController::apply(const BoardState& state,
                                    std::uint64_t effective_frame_id,
                                    const BoardImage& image) {
+  if (!verbose_) return true;
   std::cout << "[board command] mode=console effective_frame=" << effective_frame_id
             << " color=" << state.color << " digit=" << state.digit
             << " position=" << state.position
@@ -296,7 +297,8 @@ bool ConsoleBoardController::apply(const BoardState& state,
   return true;
 }
 
-UartBoardController::UartBoardController(const UartConfig& config) : config_(config) {
+UartBoardController::UartBoardController(const UartConfig& config, bool verbose)
+    : config_(config), verbose_(verbose) {
   if (!config_.ack_required || config_.ack_timeout_ms == 0 ||
       config_.write_timeout_ms == 0) {
     throw std::runtime_error("current UART protocol requires ack.required: 1 and positive ACK/write timeouts");
@@ -388,14 +390,16 @@ bool UartBoardController::apply(const BoardState& state,
                                 const BoardImage& image) {
   const auto frame = encode_board_command(image.pixels);
   if (const auto attempts = transmit(frame.data(), frame.size())) {
-    std::cout << "[board command] mode=uart device=" << config_.device
-              << " effective_frame=" << effective_frame_id << " color=" << state.color
-              << " digit=" << state.digit << " position=" << state.position
-              << " noise_indices=" << image.noise[0] << ',' << image.noise[1]
-              << " ack=OK frame_bytes=" << frame.size()
-              << " attempts=" << *attempts
-              << " glyph=" << image.glyph.x << ',' << image.glyph.y << ','
-              << image.glyph.width << 'x' << image.glyph.height << '\n' << std::flush;
+    if (verbose_) {
+      std::cout << "[board command] mode=uart device=" << config_.device
+                << " effective_frame=" << effective_frame_id << " color=" << state.color
+                << " digit=" << state.digit << " position=" << state.position
+                << " noise_indices=" << image.noise[0] << ',' << image.noise[1]
+                << " ack=OK frame_bytes=" << frame.size()
+                << " attempts=" << *attempts
+                << " glyph=" << image.glyph.x << ',' << image.glyph.y << ','
+                << image.glyph.width << 'x' << image.glyph.height << '\n' << std::flush;
+    }
     return true;
   }
   std::cerr << "[board command] mode=uart device=" << config_.device
@@ -408,8 +412,10 @@ bool UartBoardController::apply(const BoardState& state,
 bool UartBoardController::set_servo_angle(std::uint32_t angle_tenths) {
   const auto frame = encode_servo_command(angle_tenths);
   if (const auto attempts = transmit(frame.data(), frame.size())) {
-    std::cout << "[servo] angle_tenths=" << angle_tenths << " ack=OK attempts="
-              << *attempts << '\n' << std::flush;
+    if (verbose_) {
+      std::cout << "[servo] angle_tenths=" << angle_tenths << " ack=OK attempts="
+                << *attempts << '\n' << std::flush;
+    }
     return true;
   }
   std::cerr << "[servo] angle_tenths=" << angle_tenths << " ack=FAILED error="

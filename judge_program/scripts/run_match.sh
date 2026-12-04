@@ -43,10 +43,14 @@ judge_executable=$(realpath "$judge_input")
 runtime_dir="$project_dir/runtime"
 prediction_path="$runtime_dir/predictions.csv"
 shm_name=/school_vision_frame
+verbose=0
 judge_args=("$@")
 for ((i = 0; i < ${#judge_args[@]}; ++i)); do
   if [[ "${judge_args[$i]}" == "--shm-name" && $((i + 1)) -lt ${#judge_args[@]} ]]; then
     shm_name=${judge_args[$((i + 1))]}
+  fi
+  if [[ "${judge_args[$i]}" == "--verbose" ]]; then
+    verbose=1
   fi
 done
 shm_path="/dev/shm/${shm_name#/}"
@@ -67,9 +71,11 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM
 
 cd "$project_dir"
-echo "judge executable: $judge_executable"
-echo "contestant executable: $contestant_executable"
-echo "contestant working directory: $contestant_cwd"
+if ((verbose)); then
+  echo "judge executable: $judge_executable"
+  echo "contestant executable: $contestant_executable"
+  echo "contestant working directory: $contestant_cwd"
+fi
 "$judge_executable" "$@" --runtime-dir "$runtime_dir" &
 judge_pid=$!
 
@@ -89,7 +95,10 @@ if [[ ! -s "$shm_path" ]]; then
   exit 1
 fi
 
-(cd -- "$contestant_cwd" && exec "$contestant_executable" "$prediction_path") &
+(
+  if ((!verbose)); then exec >/dev/null; fi
+  cd -- "$contestant_cwd" && exec "$contestant_executable" "$prediction_path"
+) &
 contestant_pid=$!
 
 while kill -0 "$judge_pid" 2>/dev/null; do
@@ -101,7 +110,7 @@ while kill -0 "$judge_pid" 2>/dev/null; do
       echo "contestant exited with status $contestant_status; stopping the judge" >&2
       exit "$contestant_status"
     fi
-    echo "contestant exited while the judge is still running" >&2
+    if ((verbose)); then echo "contestant exited while the judge is still running" >&2; fi
     break
   fi
   sleep 0.1

@@ -11,6 +11,7 @@ int main(int argc, char** argv) {
   assert(argc == 2);
   const judge::JudgeConfig default_config = judge::load_config(argv[1]);
   assert(default_config.frame_rate == 30);
+  assert(default_config.duration_seconds == 240);
   assert(default_config.state_min_seconds == 2.0);
   assert(default_config.state_max_seconds == 3.0);
   assert(default_config.board_controller == "uart");
@@ -23,8 +24,8 @@ int main(int argc, char** argv) {
   assert(default_config.uart.ack_timeout_ms == 1000);
   assert(default_config.uart.panel.brightness == 64);
   assert(default_config.door.enabled);
-  assert(default_config.door.open_angle_tenths == 900);
-  assert(default_config.door.close_angle_tenths == 0);
+  assert(default_config.door.open_angle_tenths == 1800);
+  assert(default_config.door.close_angle_tenths == 900);
   assert(default_config.door.hold_ms == 240000);
   assert((default_config.uart.panel.x == std::array<std::uint32_t, 4>{1, 9, 1, 9}));
   assert((default_config.uart.panel.y == std::array<std::uint32_t, 4>{0, 0, 8, 8}));
@@ -60,6 +61,7 @@ uart:
 
   const judge::JudgeConfig config = judge::load_config(path.string());
   assert(config.frame_rate == 30);
+  assert(config.duration_seconds == 240);
   assert(config.state_min_seconds == 2.0);
   assert(config.state_max_seconds == 3.0);
   assert(config.board_controller == "console");
@@ -67,6 +69,8 @@ uart:
   assert(config.board_response_delay_ms == 0);
   assert(!config.uart.protocol_ready);
   assert(!config.door.enabled);
+  assert(config.door.open_angle_tenths == 1800);
+  assert(config.door.close_angle_tenths == 900);
   assert(config.uart.panel.brightness == 32);
   assert(config.uart.panel.x[0] == 2);
   assert(config.uart.panel.y[3] == 9);

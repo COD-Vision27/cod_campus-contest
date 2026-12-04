@@ -14,6 +14,7 @@ std::vector<std::string> split_csv(const std::string& line) {
   std::vector<std::string> fields;
   std::stringstream input(line);
   for (std::string field; std::getline(input, field, ',');) fields.push_back(field);
+  if (!line.empty() && line.back() == ',') fields.emplace_back();
   return fields;
 }
 
@@ -63,6 +64,17 @@ void open_if_needed(const std::string& path, std::ifstream& stream) {
   stream.clear();
 }
 
+bool read_complete_line(std::ifstream& stream, std::string& line) {
+  const auto start = stream.tellg();
+  if (!std::getline(stream, line)) return false;
+  if (!stream.eof()) return true;
+
+  // The writer has not appended the newline yet. Re-read this line next poll.
+  stream.clear();
+  stream.seekg(start);
+  return false;
+}
+
 }  // namespace
 
 std::string normalize_color(std::string value) {
@@ -80,7 +92,7 @@ void PredictionReader::poll(std::uint64_t minimum_frame_id,
                             std::uint64_t maximum_frame_id) {
   open_if_needed(path_, stream_);
   if (!stream_.is_open()) return;
-  for (std::string line; std::getline(stream_, line);) {
+  for (std::string line; read_complete_line(stream_, line);) {
     const std::string normalized_line = trim(line);
     if (normalized_line.empty() || normalized_line[0] == '#') continue;
     std::uint64_t id = 0;
@@ -109,7 +121,7 @@ std::uint32_t CommandReader::poll_open_requests() {
   open_if_needed(path_, stream_);
   if (!stream_.is_open()) return 0;
   std::uint32_t count = 0;
-  for (std::string line; std::getline(stream_, line);) {
+  for (std::string line; read_complete_line(stream_, line);) {
     if (normalize_color(line) == "open") ++count;
   }
   return count;

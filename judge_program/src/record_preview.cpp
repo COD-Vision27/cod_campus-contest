@@ -31,8 +31,8 @@ std::string ascii_tail(const std::string& text, std::size_t length = 108) {
 }
 }  // namespace
 
-RecordPreview::RecordPreview(const std::filesystem::path& directory, double fps)
-    : directory_(std::filesystem::absolute(directory)), fps_(fps) {
+RecordPreview::RecordPreview(const std::filesystem::path& directory, double fps, bool verbose)
+    : directory_(std::filesystem::absolute(directory)), fps_(fps), verbose_(verbose) {
   if (directory.empty() || !std::filesystem::is_directory(directory_)) {
     throw std::invalid_argument("--record-preview requires an existing output directory");
   }
@@ -51,9 +51,11 @@ RecordPreview::RecordPreview(const std::filesystem::path& directory, double fps)
     cv::setMouseCallback(kWindowName, mouse_callback, this);
     draw();
     cv::resizeWindow(kWindowName, kWidth, kHeight);
-    std::cout << "[preview] ready directory=" << directory_
-              << " Start/R=record Stop/S=save Esc/Q=quit; no recording started\n"
-              << std::flush;
+    if (verbose_) {
+      std::cout << "[preview] ready directory=" << directory_
+                << " Start/R=record Stop/S=save Esc/Q=quit; no recording started\n"
+                << std::flush;
+    }
   } catch (...) {
     cv::destroyWindow(kWindowName);
     window_open_ = false;
@@ -90,7 +92,7 @@ void RecordPreview::start_recording(std::uint64_t frame_id) {
     name << "clip_" << std::setw(6) << std::setfill('0') << next_clip_++ << ".avi";
     current_path_ = directory_ / name.str();
     try {
-      recorder_ = std::make_unique<VideoRecorder>(current_path_, fps_);
+      recorder_ = std::make_unique<VideoRecorder>(current_path_, fps_, verbose_);
       break;
     } catch (const std::system_error& error) {
       if (error.code() != std::errc::file_exists) throw;
@@ -101,8 +103,10 @@ void RecordPreview::start_recording(std::uint64_t frame_id) {
   first_frame_id_ = frame_id;
   armed_ = false;
   detail_ = current_path_.string();
-  std::cout << "[preview] clip_started path=" << current_path_
-            << " first_frame_id=" << frame_id << '\n' << std::flush;
+  if (verbose_) {
+    std::cout << "[preview] clip_started path=" << current_path_
+              << " first_frame_id=" << frame_id << '\n' << std::flush;
+  }
 }
 
 void RecordPreview::stop_recording() {
@@ -112,9 +116,11 @@ void RecordPreview::stop_recording() {
       recorder_->finish();
       status_ = "SAVED " + current_path_.filename().string() +
                 " frames=" + std::to_string(frames_) + " - preview continues";
-      std::cout << "[preview] clip_saved path=" << current_path_ << " frames=" << frames_
-                << " first_frame_id=" << first_frame_id_ << " last_frame_id="
-                << last_frame_id_ << '\n' << std::flush;
+      if (verbose_) {
+        std::cout << "[preview] clip_saved path=" << current_path_ << " frames=" << frames_
+                  << " first_frame_id=" << first_frame_id_ << " last_frame_id="
+                  << last_frame_id_ << '\n' << std::flush;
+      }
     } catch (const std::exception& error) {
       report_error(error);
       status_ = "PREVIEW ONLY - recording failed; see terminal";

@@ -21,12 +21,13 @@ def check(condition, message):
         raise AssertionError(message)
 
 
-def command(root, name, *extra):
+def command(root, name, *extra, verbose=True):
     return [
         JUDGE, "--config", CONFIG, "--source", "synthetic",
         "--board-controller", "console", "--fixed-board", "--prediction-timeout-ms", "0",
         "--runtime-dir", str(root / (name + "-runtime")),
         "--shm-name", "/judge_video_" + uuid.uuid4().hex, "--seed", "123",
+        *(["--verbose"] if verbose else []),
         *map(str, extra),
     ]
 
@@ -128,8 +129,17 @@ def main():
                           "--video", root / "nonexistent-input.avi",
                           "--record-video", no_frames), expected=1)
         check("no frames recorded" in log and not no_frames.exists(), log)
-        log = run(command(root, "disabled", "--max-frames", 3, "--no-realtime"))
-        check("[video]" not in log and "finished frames=3 " in log, log)
+        log = run(command(root, "disabled", "--max-frames", 3, "--no-realtime", verbose=False))
+        check(log.startswith("finished frames=3 ") and len(log.splitlines()) == 1, log)
+        quick_config = root / "short-match.yaml"
+        quick_config.write_text(Path(CONFIG).read_text().replace("duration_seconds: 240", "duration_seconds: 1"))
+        started = time.monotonic()
+        log = run(command(root, "timer", "--config", quick_config,
+                          "--prediction-timeout-ms", 5000, verbose=False))
+        elapsed = time.monotonic() - started
+        check(0.9 <= elapsed < 4, f"match ran for {elapsed:.3f}s\n{log}")
+        check(log.startswith("finished frames=") and len(log.splitlines()) == 1, log)
+        check("time_limit_reached=yes" in log, log)
         interrupted(root, signal.SIGINT)
         interrupted(root, signal.SIGTERM)
     print("PASS: AVI/MJPG 30fps, decoded count/size/BGR, no overwrite, disabled, SIGINT/SIGTERM")

@@ -185,8 +185,10 @@ void test_retry(judge::UartConfig config) {
 }
 
 void test_servo(judge::UartConfig config) {
-  const judge::ServoPacket open{0xaa, 0x55, 2, 0, 2, 0x84, 3, 0xd0, 0xdc, 0x0d};
-  assert(judge::encode_servo_command(900) == open);
+  const judge::ServoPacket open{0xaa, 0x55, 2, 0, 2, 0x08, 7, 0xa1, 0xc2, 0x0d};
+  const judge::ServoPacket close{0xaa, 0x55, 2, 0, 2, 0x84, 3, 0xd0, 0xdc, 0x0d};
+  assert(judge::encode_servo_command(1800) == open);
+  assert(judge::encode_servo_command(900) == close);
   expect_invalid([] { judge::encode_servo_command(1801); });
 
   Port port;
@@ -202,12 +204,12 @@ void test_servo(judge::UartConfig config) {
     reply(port.master, Bytes(response.begin() + 4, response.end()));
     assert(receive_command(port.master) == judge::encode_board_command(image.pixels));
     reply(port.master, response);
-    assert(receive_command<judge::ServoPacket>(port.master) == judge::encode_servo_command(0));
+    assert(receive_command<judge::ServoPacket>(port.master) == close);
     reply(port.master, Bytes{0xaa, 0x55, 1, 0, 0x80, 4, 0x68, 0xa9, 0x0d});
   });
-  assert(controller.set_servo_angle(900));
+  assert(controller.set_servo_angle(1800));
   assert(controller.apply(state, 0, image));
-  assert(!controller.set_servo_angle(0));
+  assert(!controller.set_servo_angle(900));
   board.join();
 }
 }  // namespace

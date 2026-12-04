@@ -43,6 +43,13 @@ JudgeConfig load_config(const std::string& path) {
   JudgeConfig config;
   const cv::FileNode competition = required(input.root(), "competition");
   config.frame_rate = static_cast<int>(required(competition, "frame_rate"));
+  const cv::FileNode duration_seconds = competition["duration_seconds"];
+  if (!duration_seconds.empty()) {
+    config.duration_seconds = as_u32(duration_seconds, "competition.duration_seconds");
+    if (config.duration_seconds == 0) {
+      throw std::runtime_error("competition.duration_seconds must be positive");
+    }
+  }
   const cv::FileNode duration = required(competition, "state_duration_seconds");
   config.state_min_seconds = static_cast<double>(required(duration, "minimum"));
   config.state_max_seconds = static_cast<double>(required(duration, "maximum"));

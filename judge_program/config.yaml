@@ -4,6 +4,7 @@
 # remains active for 60 to 90 published frames.
 competition:
   frame_rate: 30
+  duration_seconds: 240
   state_duration_seconds:
     minimum: 2.0
     maximum: 3.0
@@ -47,6 +48,6 @@ uart:
 # Servo frames share the board UART. Angles are in tenths of a degree.
 door:
   enabled: 1
-  open_angle_tenths: 900
-  close_angle_tenths: 0
+  open_angle_tenths: 1800
+  close_angle_tenths: 900
   hold_ms: 240000

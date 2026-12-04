@@ -70,13 +70,18 @@ class BoardController {
 // Console implementation for software-only runs without a physical board.
 class ConsoleBoardController final : public BoardController {
  public:
+  explicit ConsoleBoardController(bool verbose = true) : verbose_(verbose) {}
+
   bool apply(const BoardState& state, std::uint64_t effective_frame_id,
              const BoardImage& image) override;
+
+ private:
+  bool verbose_;
 };
 
 class UartBoardController final : public BoardController {
  public:
-  explicit UartBoardController(const UartConfig& config);
+  explicit UartBoardController(const UartConfig& config, bool verbose = true);
   ~UartBoardController() override;
 
   UartBoardController(const UartBoardController&) = delete;
@@ -92,6 +97,7 @@ class UartBoardController final : public BoardController {
   std::optional<std::uint64_t> transmit(const std::uint8_t* frame, std::size_t size);
   int fd_ = -1;
   UartConfig config_;
+  bool verbose_;
   std::string last_error_;
 };
 
