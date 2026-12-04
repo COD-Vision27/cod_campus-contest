@@ -60,10 +60,10 @@ class Panel:
             os.write(self.master, b"\xaa\x55" + body + crc + b"\r")
 
 
-def fixture_config(source, path, device):
+def fixture_config(source, path, device, duration=17):
     text = source.read_text()
     for field, value in (("device", f'"{device}"'), ("protocol_ready", 1),
-                         ("enabled", 1), ("duration_seconds", 17), ("hold_ms", 30000)):
+                         ("enabled", 1), ("duration_seconds", duration), ("hold_ms", 30000)):
         text, count = re.subn(rf"^  {field}:.*$", f"  {field}: {value}", text, flags=re.M)
         if count != 1:
             raise ValueError(f"expected one {field} in {source}")
@@ -97,6 +97,34 @@ def test_manual_cycle(tool, source, root):
                 log, _ = process.communicate()
                 assert process.returncode == 0 and "PASS:" in log, log
                 assert panel.moves == [CLOSE, OPEN, CLOSE], panel.moves
+            finally:
+                stop(process)
+
+
+def test_match_without_predictions(judge, source, root, *, reject_open=False, stop_early=False):
+    with closing(Panel(reject_first_open=reject_open)) as panel:
+        config = root / "short.yaml"
+        fixture_config(source, config, panel.device, duration=1)
+        shm = "/judge_door_" + uuid.uuid4().hex
+        args = [judge, "--config", config, "--source", "synthetic", "--board-controller",
+                "uart", "--fixed-board", "--board-response-delay-ms", "0",
+                "--prediction-timeout-ms", "0", "--quiet", "--shm-name", shm,
+                "--runtime-dir", root / "short-runtime"]
+        if stop_early:
+            args.extend(["--max-frames", "3"])
+        with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              text=True) as process:
+            try:
+                wait_for_exit(process, panel, time.monotonic() + 5)
+                stdout, stderr = process.communicate()
+                assert process.returncode == int(reject_open), (stdout, stderr)
+                assert panel.moves == ([CLOSE] if stop_early else [CLOSE, OPEN]), panel.moves
+                assert "door_credits_earned=0 door_credits_used=0 door_credits=0" in stdout, stdout
+                assert f"time_limit_reached={'no' if stop_early else 'yes'}" in stdout, stdout
+                if reject_open:
+                    assert "opening at the match time limit was not acknowledged" in stderr, stderr
+                else:
+                    assert not stderr, stderr
             finally:
                 stop(process)
 
@@ -162,7 +190,7 @@ def test_match(judge, source, root):
         log = log_path.read_text()
         assert process.returncode == 0 and not shared_path.exists(), log[-6000:]
         assert 16.9 <= time.monotonic() - started < 22
-        assert panel.moves == [CLOSE, OPEN, CLOSE, OPEN, CLOSE], panel.moves
+        assert panel.moves == [CLOSE, OPEN, CLOSE, OPEN, OPEN], panel.moves
         requests = re.findall(r"\[door \d+\] result=(\w+) remaining_credits=(\d+)", log)
         assert requests == [("DENIED", "0"), ("ERROR", "1"),
                             ("GRANTED", "0"), ("DENIED", "0")], requests
@@ -170,6 +198,7 @@ def test_match(judge, source, root):
         summary = next(line for line in log.splitlines() if line.startswith("finished "))
         assert "door_credits_earned=1 door_credits_used=1 door_credits=0" in summary, summary
         assert "time_limit_reached=yes" in summary, summary
+        assert "[door servo] action=open reason=time_limit ack=OK" in log, log[-6000:]
 
 
 if __name__ == "__main__":
@@ -177,5 +206,8 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="judge-door-test.") as directory:
         root = Path(directory)
         test_manual_cycle(tool, config, root)
+        test_match_without_predictions(judge, config, root)
+        test_match_without_predictions(judge, config, root, reject_open=True)
+        test_match_without_predictions(judge, config, root, stop_early=True)
         test_match(judge, config, root)
-    print("PASS: manual servo cycle, match credit, rejected ACK, retry, and time-limit close")
+    print("PASS: manual servo cycle, match credit, rejected ACK, retry, and time-limit opening")

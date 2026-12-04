@@ -401,7 +401,9 @@ class Runtime {
   }
 
   void service_door() {
-    if (door_close_at_ && Clock::now() >= *door_close_at_) finish_door();
+    if (!door_close_at_) return;
+    const auto now = Clock::now();
+    if (now >= *door_close_at_ && now < match_deadline_) finish_door();
   }
 
   void finish_door() {
@@ -411,6 +413,25 @@ class Runtime {
     }
     door_close_at_.reset();
     if (!options_.quiet) std::cout << "[door servo] action=close ack=OK\n" << std::flush;
+  }
+
+  bool finish_match(bool time_limit_reached) {
+    if (!time_limit_reached || stop_requested || !door_uart_) {
+      finish_door();
+      return true;
+    }
+
+    // At the time limit, opening is the final target. A lost ACK must not
+    // cause shutdown to send a conflicting close command.
+    door_close_at_.reset();
+    if (!door_uart_->set_servo_angle(door_config_.open_angle_tenths)) {
+      std::cerr << "door: opening at the match time limit was not acknowledged\n";
+      return false;
+    }
+    if (!options_.quiet) {
+      std::cout << "[door servo] action=open reason=time_limit ack=OK\n" << std::flush;
+    }
+    return true;
   }
 
   void publish(std::uint64_t id, Clock::time_point timestamp, const cv::Mat& image,
@@ -688,7 +709,7 @@ int main(int argc, char** argv) {
     }
     const bool time_limit_reached = Clock::now() >= match_deadline;
     runtime.drain();
-    runtime.finish_door();
+    const bool door_ok = runtime.finish_match(time_limit_reached);
     if (recorder) recorder->finish();
     if (preview) preview->finish();
     const auto& scorer = runtime.scorer();
@@ -703,7 +724,7 @@ int main(int argc, char** argv) {
               << " early_or_late_predictions=" << runtime.out_of_range_lines()
               << " time_limit_reached=" << (time_limit_reached ? "yes" : "no")
               << " seed=" << seed << '\n';
-    return 0;
+    return door_ok ? 0 : 1;
   } catch (const std::exception& error) {
     std::cerr << "fatal: " << error.what() << '\n';
     return 1;
