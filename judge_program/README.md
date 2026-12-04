@@ -217,6 +217,22 @@ ARM64 将 `amd64` 改为 `arm64`。
 ./build-hik/board_uart_test --dynamic-board --device /dev/ttyACM0 --count 8
 ```
 
+### 5.2 单独测试舵机
+
+关闭正在使用串口的裁判程序后，在 `judge_program/` 下运行：
+
+```bash
+./build-hik/board_uart_test --servo-cycle
+```
+
+测试从 `config.yaml` 读取开关门角度和串口配置。默认动作是 **90° 关门 → 180° 开门 → 90° 关门**，前两个位置各停留 2.5 秒。可用 `--interval-ms` 调整停留时间，用 `--dry-run` 查看串口报文。收到三次成功应答后打印 `PASS`，可用现场观察核对门的实际位置。这个维护测试直接操作舵机，比赛中仍通过 `commands.txt` 请求开门并检查额度。
+
+自动化测试用模拟串口验证开关门顺序、无额度拒绝、应答失败后保留额度、成功后扣减和比赛结束关门：
+
+```bash
+ctest --test-dir build-hik -R '^door_integration_test$' --output-on-failure
+```
+
 ## 6. 载入选手程序
 
 选手交付一个可执行文件。它必须连接默认共享内存 `/school_vision_frame`，对每个新 `frame_id` 复制一份稳定 BGR 图像，然后向脚本传入的路径追加并 flush：

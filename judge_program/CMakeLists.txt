@@ -79,8 +79,16 @@ target_compile_options(video_recorder_test PRIVATE -Wall -Wextra -Wpedantic -UND
 add_test(NAME video_recorder_test COMMAND video_recorder_test)
 set_tests_properties(video_recorder_test PROPERTIES TIMEOUT 15)
 
-# Optional independent end-to-end verification; no camera, UART, or GUI.
+# Optional end-to-end verification with synthetic images and simulated devices.
 find_package(Python3 QUIET COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+  add_test(NAME door_integration_test
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/door_integration_test.py
+      $<TARGET_FILE:vision_judge> $<TARGET_FILE:board_uart_test>
+      ${CMAKE_CURRENT_SOURCE_DIR}/config.yaml)
+  set_tests_properties(door_integration_test PROPERTIES TIMEOUT 35)
+endif()
+
 find_program(FFPROBE_EXECUTABLE ffprobe)
 find_program(FFMPEG_EXECUTABLE ffmpeg)
 if(Python3_Interpreter_FOUND AND FFPROBE_EXECUTABLE AND FFMPEG_EXECUTABLE)

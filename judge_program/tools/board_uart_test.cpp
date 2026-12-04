@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <csignal>
 #include <cstdint>
 #include <iomanip>
 #include <iostream>
@@ -15,6 +16,57 @@
 #include <thread>
 
 namespace {
+volatile std::sig_atomic_t stop_requested = 0;
+void request_stop(int) { stop_requested = 1; }
+
+template <typename Packet>
+void print_hex(const Packet& packet) {
+  for (const auto byte : packet) {
+    std::cout << std::hex << std::uppercase << std::setfill('0')
+              << std::setw(2) << static_cast<unsigned int>(byte) << ' ';
+  }
+  std::cout << std::dec << '\n' << std::flush;
+}
+
+void wait_for_servo(std::uint32_t interval_ms) {
+  using Clock = std::chrono::steady_clock;
+  const auto deadline = Clock::now() + std::chrono::milliseconds(interval_ms);
+  while (!stop_requested && Clock::now() < deadline) {
+    std::this_thread::sleep_until(
+        std::min(deadline, Clock::now() + std::chrono::milliseconds(25)));
+  }
+}
+
+int run_servo_cycle(const judge::JudgeConfig& config, std::uint32_t interval_ms,
+                    bool dry_run) {
+  const auto close = config.door.close_angle_tenths;
+  const auto open = config.door.open_angle_tenths;
+  if (dry_run) {
+    for (const auto angle : {close, open, close}) {
+      std::cout << "[servo TX] angle_tenths=" << angle << " hex=";
+      print_hex(judge::encode_servo_command(angle));
+    }
+    std::cout << "DRY RUN complete: no serial data was sent\n";
+    return 0;
+  }
+
+  std::signal(SIGINT, request_stop);
+  std::signal(SIGTERM, request_stop);
+  judge::UartBoardController controller(config.uart);
+  if (!controller.set_servo_angle(close)) return 1;
+  wait_for_servo(interval_ms);
+  if (stop_requested) return 130;
+
+  const bool opened = controller.set_servo_angle(open);
+  if (opened) wait_for_servo(interval_ms);
+  // A lost reply can leave the door open. Send the close command either way.
+  const bool closed = controller.set_servo_angle(close);
+  if (!opened || !closed) return 1;
+  if (stop_requested) return 130;
+  std::cout << "PASS: close/open/close commands received status-0 ACKs\n";
+  return 0;
+}
+
 std::uint32_t number(const std::string& text) {
   if (text.empty() || text.find_first_not_of("0123456789") != std::string::npos) {
     throw std::invalid_argument("expected a non-negative integer: " + text);
@@ -36,6 +88,7 @@ int main(int argc, char** argv) {
     std::uint32_t interval_ms = 2500;
     std::optional<std::uint32_t> seed;
     bool dry_run = false;
+    bool servo_cycle = false;
     std::optional<bool> dynamic_board_override;
     for (int i = 1; i < argc; ++i) {
       const std::string arg = argv[i];
@@ -44,7 +97,8 @@ int main(int argc, char** argv) {
             << "  --config FILE       YAML path (default config.yaml)\n"
             << "  --device PATH       override the YAML serial port\n"
             << "  --count N           digit states to show (default 8, range 1..1000)\n"
-            << "  --interval-ms N     hold time per digit state (default 2500)\n"
+            << "  --interval-ms N     hold time per digit or servo position (default 2500)\n"
+            << "  --servo-cycle       test one close/open/close cycle with the configured angles\n"
             << "  --dynamic-board     move digits and change size across the full panel\n"
             << "  --fixed-board       display static digits in the four quadrants\n"
             << "  --seed N           reproduce the two flipped pixels per state\n"
@@ -54,6 +108,10 @@ int main(int argc, char** argv) {
       }
       if (arg == "--dry-run") {
         dry_run = true;
+        continue;
+      }
+      if (arg == "--servo-cycle") {
+        servo_cycle = true;
         continue;
       }
       if (arg == "--dynamic-board" || arg == "--fixed-board") {
@@ -75,11 +133,13 @@ int main(int argc, char** argv) {
       throw std::invalid_argument("count must be 1..1000 and interval-ms must be 0..10000");
     }
     auto config = judge::load_config(config_path);
-    const bool dynamic_board = dynamic_board_override.value_or(config.dynamic_board);
     if (!device.empty()) config.uart.device = device;
     if (!dry_run && !config.uart.protocol_ready) {
       throw std::runtime_error("hardware test requires uart.protocol_ready: 1; use --dry-run for software testing");
     }
+    if (servo_cycle) return run_servo_cycle(config, interval_ms, dry_run);
+
+    const bool dynamic_board = dynamic_board_override.value_or(config.dynamic_board);
     const auto noise_seed = seed ? *seed : std::random_device{}();
     judge::BoardNoise noise(noise_seed);
     judge::BoardMotion motion(noise_seed);
@@ -116,11 +176,7 @@ int main(int argc, char** argv) {
                       << " frame_bytes=" << frame.size()
                       << " glyph=" << image.glyph.x << ',' << image.glyph.y << ','
                       << image.glyph.width << 'x' << image.glyph.height << " hex=";
-            for (const auto byte : frame) {
-              std::cout << std::hex << std::uppercase << std::setfill('0')
-                        << std::setw(2) << static_cast<unsigned int>(byte) << ' ';
-            }
-            std::cout << std::dec << '\n' << std::flush;
+            print_hex(frame);
           }
           if (controller && !controller->apply(state, frame_id, image)) return 1;
           last = image.pixels;
