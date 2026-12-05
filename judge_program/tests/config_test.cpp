@@ -11,7 +11,7 @@ int main(int argc, char** argv) {
   assert(argc == 2);
   const judge::JudgeConfig default_config = judge::load_config(argv[1]);
   assert(default_config.frame_rate == 30);
-  assert(default_config.duration_seconds == 240);
+  assert(default_config.duration_seconds == 255);
   assert(default_config.state_min_seconds == 2.0);
   assert(default_config.state_max_seconds == 3.0);
   assert(default_config.board_controller == "uart");
@@ -61,7 +61,7 @@ uart:
 
   const judge::JudgeConfig config = judge::load_config(path.string());
   assert(config.frame_rate == 30);
-  assert(config.duration_seconds == 240);
+  assert(config.duration_seconds == 255);
   assert(config.state_min_seconds == 2.0);
   assert(config.state_max_seconds == 3.0);
   assert(config.board_controller == "console");

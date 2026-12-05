@@ -105,7 +105,7 @@ JUDGE_BIN=./build-hik/vision_judge \
   --source hikrobot --vid-pid 2bdf:0001
 ```
 
-将可执行文件路径替换为实际选手程序。首次联调可加 `--verbose`，核对 `image_source=hikrobot`、`ack=OK` 和 `predictions file:`。比赛按实际时间运行 4 分钟；短测可加 `--max-frames 300`，这会提前结束本场。需要手动结束时按 **Ctrl+C**。
+将可执行文件路径替换为实际选手程序。首次联调可加 `--verbose`，核对 `image_source=hikrobot`、`ack=OK` 和 `predictions file:`。比赛按实际时间运行 4 分 15 秒。短测可加 `--max-frames 300` 提前结束本场。需要手动结束时按 **Ctrl+C**。
 
 `run_match.sh` 默认优先使用已构建的 `build-hik/vision_judge`，其次是 `build/vision_judge`，也可用 `JUDGE_BIN` 指定。裁判先清空本场的通信文件，再分配共享内存。脚本在内存分配完成后启动选手程序，裁判结束后回收选手进程。
 
@@ -138,7 +138,7 @@ printf 'open\n' >> runtime/commands.txt
 
 如启动时指定了 `--runtime-dir`，在该目录的 `commands.txt` 追加。每个请求占一行，保存或 flush 后生效。有额度且门已关闭时，裁判发 **180° 开门**，收到成功应答后扣一次额度。额度不足、门已打开或开门指令失败时，均保留原额度。终端分别用 `GRANTED`、`DENIED`、`BUSY`、`ERROR` 报告结果。
 
-**满 4 分钟时，裁判停止发布新帧，结算已有答案，发送 180° 开门指令再退出。** 门保持打开，赛后开门免扣额度。应答失败会报告串口错误并输出比赛成绩。手动或提前结束时，裁判会关闭仍开着的门。
+**满 4 分 15 秒时，裁判停止发布新帧，结算已有答案，发送 180° 开门指令再退出。** 门保持打开，赛后开门免扣额度。应答失败会报告串口错误并输出比赛成绩。手动或提前结束时，裁判会关闭仍开着的门。
 
 ## 6. 接入选手程序
 
@@ -173,7 +173,7 @@ CONTESTANT_CWD=/path/to/contestant-project \
 | YAML 项 | 默认值与用途 |
 | --- | --- |
 | `competition.frame_rate` | 30 FPS，评分窗口以发布帧为单位 |
-| `competition.duration_seconds` | 240 秒，包含等相机和灯板稳定的时间 |
+| `competition.duration_seconds` | 255 秒（4 分 15 秒），包含等相机和灯板稳定的时间 |
 | `competition.state_duration_seconds` | 2.0–3.0 秒，按 30 FPS 换算为 60–90 帧 |
 | `board.controller` / `board.dynamic_board` | `uart` / `1`，使用串口灯板和整板移动 |
 | `board.response_delay_ms` | 200 ms，每段首条灯板帧应答后的稳定等待 |

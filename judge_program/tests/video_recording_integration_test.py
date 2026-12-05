@@ -137,7 +137,10 @@ def main():
         check(log.startswith("finished frames=3 ") and len(log.splitlines()) == 1, log)
         check("answered_frames=0 missing_frames=3" in log, log)
         quick_config = root / "short-match.yaml"
-        quick_config.write_text(Path(CONFIG).read_text().replace("duration_seconds: 240", "duration_seconds: 1"))
+        config_text, matches = re.subn(r"^  duration_seconds: \d+$", "  duration_seconds: 1",
+                                       Path(CONFIG).read_text(), flags=re.M)
+        check(matches == 1, "expected one competition duration in the configuration")
+        quick_config.write_text(config_text)
         started = time.monotonic()
         log = run(command(root, "timer", "--config", quick_config,
                           "--prediction-timeout-ms", 5000, "--quiet", verbose=False))

@@ -48,7 +48,7 @@ struct DoorConfig {
 
 struct JudgeConfig {
   int frame_rate = 30;
-  std::uint32_t duration_seconds = 240;
+  std::uint32_t duration_seconds = 255;
   double state_min_seconds = 2.0;
   double state_max_seconds = 3.0;
   std::string board_controller = "console";

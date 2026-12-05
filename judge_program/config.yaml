@@ -4,7 +4,7 @@
 # remains active for 60 to 90 published frames.
 competition:
   frame_rate: 30
-  duration_seconds: 240
+  duration_seconds: 255
   state_duration_seconds:
     minimum: 2.0
     maximum: 3.0
