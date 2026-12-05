@@ -26,7 +26,7 @@ int main(int argc, char** argv) {
   assert(default_config.door.enabled);
   assert(default_config.door.open_angle_tenths == 1800);
   assert(default_config.door.close_angle_tenths == 900);
-  assert(default_config.door.hold_ms == 240000);
+  assert(default_config.door.hold_ms == 15000);
   assert((default_config.uart.panel.x == std::array<std::uint32_t, 4>{1, 9, 1, 9}));
   assert((default_config.uart.panel.y == std::array<std::uint32_t, 4>{0, 0, 8, 8}));
 
@@ -71,6 +71,7 @@ uart:
   assert(!config.door.enabled);
   assert(config.door.open_angle_tenths == 1800);
   assert(config.door.close_angle_tenths == 900);
+  assert(config.door.hold_ms == 15000);
   assert(config.uart.panel.brightness == 32);
   assert(config.uart.panel.x[0] == 2);
   assert(config.uart.panel.y[3] == 9);

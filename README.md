@@ -136,7 +136,7 @@ JUDGE_BIN=./build-hik/vision_judge \
 printf 'open\n' >> runtime/commands.txt
 ```
 
-如启动时指定了 `--runtime-dir`，在该目录的 `commands.txt` 追加。每个请求占一行，保存或 flush 后生效。有额度且门已关闭时，裁判发 **180° 开门**，收到成功应答后扣一次额度。额度不足、门已打开或开门指令失败时，均保留原额度。终端分别用 `GRANTED`、`DENIED`、`BUSY`、`ERROR` 报告结果。
+如启动时指定了 `--runtime-dir`，在该目录的 `commands.txt` 追加。每个请求占一行，保存或 flush 后生效。有额度且门已关闭时，裁判发 **180° 开门**，收到成功应答后扣一次额度，并在 **15 秒后自动发送 90° 关门**指令。额度不足、门已打开或开门指令失败时，均保留原额度。终端分别用 `GRANTED`、`DENIED`、`BUSY`、`ERROR` 报告结果。
 
 **满 4 分 15 秒时，裁判停止发布新帧，结算已有答案，发送 180° 开门指令再退出。** 门保持打开，赛后开门免扣额度。应答失败会报告串口错误并输出比赛成绩。手动或提前结束时，裁判会关闭仍开着的门。
 
@@ -181,7 +181,7 @@ CONTESTANT_CWD=/path/to/contestant-project \
 | `uart.device` / `uart.baud_rate` | `/dev/ttyACM0` / `115200`，其他默认参数为 8N1、无流控 |
 | `uart.panel` | 亮度 64。固定象限模式的 5×7 字模起点为 `[1,0]`、`[9,0]`、`[1,8]`、`[9,8]` |
 | `uart.ack.required` / `uart.ack.timeout_ms` | `1` / 1000 ms；当前协议要求每帧读完整应答 |
-| `door.enabled` / 角度 / `door.hold_ms` | `1` / 开门 `1800`、关门 `900`（单位 0.1°）/ 比赛期间单次开门保持 240000 ms |
+| `door.enabled` / 角度 / `door.hold_ms` | `1` / 开门 `1800`、关门 `900`（单位 0.1°）/ 比赛期间单次开门保持 15000 ms（15 秒） |
 
 | 命令行选项 | 用途 |
 | --- | --- |

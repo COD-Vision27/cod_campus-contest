@@ -50,4 +50,4 @@ door:
   enabled: 1
   open_angle_tenths: 1800
   close_angle_tenths: 900
-  hold_ms: 240000
+  hold_ms: 15000

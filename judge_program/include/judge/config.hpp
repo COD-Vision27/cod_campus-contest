@@ -43,7 +43,7 @@ struct DoorConfig {
   bool enabled = false;
   std::uint32_t open_angle_tenths = 1800;
   std::uint32_t close_angle_tenths = 900;
-  std::uint32_t hold_ms = 240000;
+  std::uint32_t hold_ms = 15000;
 };
 
 struct JudgeConfig {

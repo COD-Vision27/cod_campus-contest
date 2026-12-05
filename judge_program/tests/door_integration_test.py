@@ -63,7 +63,7 @@ class Panel:
 def fixture_config(source, path, device, duration=17):
     text = source.read_text()
     for field, value in (("device", f'"{device}"'), ("protocol_ready", 1),
-                         ("enabled", 1), ("duration_seconds", duration), ("hold_ms", 30000)):
+                         ("enabled", 1), ("duration_seconds", duration), ("hold_ms", 300)):
         text, count = re.subn(rf"^  {field}:.*$", f"  {field}: {value}", text, flags=re.M)
         if count != 1:
             raise ValueError(f"expected one {field} in {source}")
@@ -190,7 +190,8 @@ def test_match(judge, source, root):
         log = log_path.read_text()
         assert process.returncode == 0 and not shared_path.exists(), log[-6000:]
         assert 16.9 <= time.monotonic() - started < 22
-        assert panel.moves == [CLOSE, OPEN, CLOSE, OPEN, OPEN], panel.moves
+        # The successful request times out before the match sends its final open.
+        assert panel.moves == [CLOSE, OPEN, CLOSE, OPEN, CLOSE, OPEN], panel.moves
         requests = re.findall(r"\[door \d+\] result=(\w+) remaining_credits=(\d+)", log)
         assert requests == [("DENIED", "0"), ("ERROR", "1"),
                             ("GRANTED", "0"), ("DENIED", "0")], requests
